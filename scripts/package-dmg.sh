@@ -41,6 +41,9 @@ for doc in 使用说明.md 说明文档.md 架构文档.md mcp-mock.md plugin-sd
         cp "$ROOT/docs/$doc" "$STAGING/文档/$doc"
     fi
 done
+if [[ -f "$ROOT/LICENSE" ]]; then
+    cp "$ROOT/LICENSE" "$STAGING/文档/LICENSE"
+fi
 
 # 3. 创建可写 DMG 并挂载，写入 .DS_Store 布局
 RW_DMG="$STAGING.iNet-rw.dmg"
@@ -83,3 +86,11 @@ hdiutil convert "$RW_DMG" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH" >/d
 hdiutil verify "$DMG_PATH" >/dev/null
 SIZE=$(du -h "$DMG_PATH" | awk '{print $1}')
 echo "已生成: $DMG_PATH ($SIZE) 版本 $VERSION (build $BUILD)"
+
+# 7. 同步到 releases/<version>/ 归档目录（保留历史版本安装包）
+if [[ "${SKIP_RELEASE_ARCHIVE:-0}" != "1" ]]; then
+    RELEASE_DIR="$ROOT/releases/$VERSION"
+    mkdir -p "$RELEASE_DIR"
+    cp -f "$DMG_PATH" "$RELEASE_DIR/$DMG_NAME"
+    echo "已归档: $RELEASE_DIR/$DMG_NAME"
+fi

@@ -4,7 +4,7 @@
   "name": "JSON 响应审计",
   "version": "1.0.0",
   "description": "检查 JSON 响应是否为空、是否可解析，并统计顶层结构。",
-  "author": "PacketLens",
+  "author": "王文旭 (Wang Wenxu) <wwx2mail@163.com>",
   "entrypoint": "run.sh",
   "events": ["flow.completed"]
 }

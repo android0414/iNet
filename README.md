@@ -13,10 +13,12 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/)
-[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/)
+[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
-[English](./README.en.md) · [使用说明](docs/使用说明.md) · [说明文档](docs/说明文档.md) · [架构文档](docs/架构文档.md) · [MCP 指南](docs/mcp-mock.md) · [插件 SDK](docs/plugin-sdk.md)
+**中文** · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
+
+[使用说明](docs/使用说明.md) · [说明文档](docs/说明文档.md) · [架构文档](docs/架构文档.md) · [MCP 指南](docs/mcp-mock.md) · [插件 SDK](docs/plugin-sdk.md)
 
 </div>
 
@@ -141,9 +143,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### 下载 DMG（推荐）
 
-1. 从 Releases 下载 `iNet-0.3.49.dmg`
+1. 从 [`releases/0.3.49/`](releases/0.3.49/) 下载 `iNet-0.3.49.dmg`（或使用仓库根目录的同一安装包）
 2. 双击打开，把 **iNet.app** 拖入 **Applications**
 3. 首次运行若被 Gatekeeper 拦截：**系统设置 → 隐私与安全性 → 仍要打开**
+
+> 历史版本安装包按版本号归档在 [`releases/`](releases/) 目录，例如 `releases/0.3.49/iNet-0.3.49.dmg`。
 
 ### 从源码构建
 
@@ -237,9 +241,23 @@ docs/                            # 文档与设计图
 
 ---
 
+## 作者
+
+| 项目 | 信息 |
+| --- | --- |
+| 姓名 | 王文旭（Wang Wenxu） |
+| 国籍 | 中国 |
+| 邮箱 | [wwx2mail@163.com](mailto:wwx2mail@163.com) |
+| 仓库 | [android0414/iNet](https://github.com/android0414/iNet) |
+
+---
+
 ## License
 
-本项目开源，具体许可证以仓库根目录的 `LICENSE` 文件为准。
+本项目基于 [MIT License](./LICENSE) 开源：
+
+- Copyright (c) 2026 王文旭 (Wang Wenxu)
+- 保留署名与许可声明即可自由使用、修改、分发与商用
 
 ---
 

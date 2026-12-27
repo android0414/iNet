@@ -29,6 +29,10 @@ if [[ -d "$ROOT/plugin-examples" ]]; then
     cp -R "$ROOT/plugin-examples" "$APP/Contents/Resources/plugin-examples"
 fi
 
+if [[ -f "$ROOT/LICENSE" ]]; then
+    cp "$ROOT/LICENSE" "$APP/Contents/Resources/LICENSE"
+fi
+
 if [[ -d "$ROOT/docs" ]]; then
     mkdir -p "$APP/Contents/Resources/docs"
     for doc in mcp-mock.md plugin-sdk.md 使用说明.md 说明文档.md 架构文档.md; do

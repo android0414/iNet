@@ -301,8 +301,21 @@ struct SettingsView: View {
                 LabeledContent("版本") {
                     Text("iNet \(PacketLensMetadata.version)")
                 }
+                LabeledContent("作者") {
+                    Text("\(PacketLensMetadata.authorName)（\(PacketLensMetadata.authorNameLatin)）")
+                }
+                LabeledContent("国籍") {
+                    Text(PacketLensMetadata.authorNationality)
+                }
+                LabeledContent("邮箱") {
+                    Link(PacketLensMetadata.authorEmail, destination: URL(string: "mailto:\(PacketLensMetadata.authorEmail)")!)
+                }
                 LabeledContent("抓包模式") {
                     Text("HTTP 明文 + HTTPS MITM 解密 + CONNECT 隧道")
+                        .foregroundStyle(.secondary)
+                }
+                LabeledContent("许可证") {
+                    Text("MIT License")
                         .foregroundStyle(.secondary)
                 }
             }

@@ -11,10 +11,12 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/)
-[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/)
+[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
-[中文](./README.md) · [User Guide](docs/使用说明.md) · [Specification](docs/说明文档.md) · [Architecture](docs/架构文档.md) · [MCP Guide](docs/mcp-mock.md) · [Plugin SDK](docs/plugin-sdk.md)
+[中文](./README.md) · **English** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
+
+[User Guide](docs/使用说明.md) · [Specification](docs/说明文档.md) · [Architecture](docs/架构文档.md) · [MCP Guide](docs/mcp-mock.md) · [Plugin SDK](docs/plugin-sdk.md)
 
 </div>
 
@@ -139,9 +141,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Download the DMG (recommended)
 
-1. Download `iNet-0.3.49.dmg` from Releases
+1. Download `iNet-0.3.49.dmg` from [`releases/0.3.49/`](releases/0.3.49/) (or use the same installer at the repository root)
 2. Open it and drag **iNet.app** into **Applications**
 3. If Gatekeeper blocks the first launch: **System Settings → Privacy & Security → Open Anyway**
+
+> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.49/iNet-0.3.49.dmg`.
 
 ### Build from source
 
@@ -237,9 +241,23 @@ Issues and PRs are welcome!
 
 ---
 
+## Author
+
+| Field | Info |
+| --- | --- |
+| Name | 王文旭 (Wang Wenxu) |
+| Nationality | China |
+| Email | [wwx2mail@163.com](mailto:wwx2mail@163.com) |
+| Repository | [android0414/iNet](https://github.com/android0414/iNet) |
+
+---
+
 ## License
 
-This project is open source. See the `LICENSE` file at the repository root for the actual license terms.
+This project is released under the [MIT License](./LICENSE):
+
+- Copyright (c) 2026 王文旭 (Wang Wenxu)
+- Use, modify, distribute and commercial use are permitted with attribution and this notice retained
 
 ---
 

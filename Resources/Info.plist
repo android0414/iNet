@@ -73,7 +73,7 @@
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSHumanReadableCopyright</key>
-    <string>iNet 0.3.49</string>
+    <string>Copyright © 2026 王文旭 (Wang Wenxu). MIT License.</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
 </dict>
