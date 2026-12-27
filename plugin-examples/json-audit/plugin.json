@@ -1,0 +1,10 @@
+{
+  "apiVersion": 1,
+  "identifier": "com.packetlens.example.json-audit",
+  "name": "JSON 响应审计",
+  "version": "1.0.0",
+  "description": "检查 JSON 响应是否为空、是否可解析，并统计顶层结构。",
+  "author": "PacketLens",
+  "entrypoint": "run.sh",
+  "events": ["flow.completed"]
+}

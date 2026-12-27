@@ -1,0 +1,110 @@
+flowchart LR
+    Client["客户端 / 终端<br/>浏览器 · App · curl · HTTPS 客户端"]
+    Upstream["上游源站 / Internet<br/>HTTP Origin · HTTPS · WebSocket"]
+
+    subgraph App["PacketLens.app · macOS 14+"]
+        subgraph UI["Presentation · SwiftUI"]
+            FilterBar["顶部内容筛选条<br/>HTTP / HTTPS / WebSocket / JSON / Form ..."]
+            Sidebar["侧边栏<br/>固定 URL 路径树 · 域名/IP 可折叠路径树 · 右键映射操作 · 应用与抓包类型"]
+            FlowList["分组流量列表<br/>ID · 方法 · 状态 · 远端 IP · 映射徽标"]
+            Inspector["双栏检查器<br/>Request: Header/Query/Body/TreeView/Raw<br/>Response: Header/Body/TreeView/Raw<br/>查询 / 正文 / 树形筛选"]
+            MapUI["映射管理器与编辑器<br/>Map Local · Map Remote · 优先级 · 启停"]
+            CertUI["证书管理 / 系统代理 / 插件中心<br/>安装信任 · 导出 · 启停系统代理"]
+            MockUI["MCP Mock 控制<br/>插件状态 · 9100/mcp · Mock 总开关<br/>组合场景选择"]
+            NetUI["网络条件<br/>预设 / 自定义带宽 · 延迟 · 丢包<br/>主机 / 端口匹配 · 单规则激活"]
+            SettingsUI["设置 · 手机抓包<br/>默认局域网监听 / 仅本机 · 局域网IP:端口 · HTTP 免证 · 配置持久化"]
+            PinnedUI["固定 IP / URL 路径树<br/>host 折叠 · 路径层级 · 固定项过滤"]
+            PortalUI["HTTPS 根证书 · 手机装证书<br/>二维码 · 局域网IP:端口/ssl · iOS / Android"]
+        end
+
+        subgraph Core["PacketLensCore"]
+            Proxy["ProxyEngine<br/>POSIX Listener · Session 管理 · 127.0.0.1 / 0.0.0.0 监听"]
+            Session["ProxySession<br/>HTTP 持久连接 · CONNECT MITM · 映射决策 · WebSocket 转发"]
+            Parser["HTTPStreamReader / HTTPMessageParser<br/>Header · Content-Length · Chunked · 上游请求构造"]
+            RuleStore["MappingRuleStore<br/>mappings.json · 原子持久化 · 规则顺序"]
+            Mapping["MappingEngine<br/>规范 URL · 方法 / 通配符 / 子路径 · Map Remote 重写"]
+            LocalResolver["MapLocalResponseResolver<br/>纯文件 · HTTP 消息 · 目录相对路径 · 越界防护"]
+            MockStore["MockRuleStore<br/>mocks.json · 接口 · Case · 参数路由 · 场景 · 循环游标"]
+            MockEngine["MockResponseResolver / FieldExtractor<br/>场景覆盖 · 参数路由 · 固定/循环/随机/条件<br/>JSON Path · 调试响应头"]
+            MCPServer["MCPMockServer / ToolService<br/>Streamable HTTP · JSON-RPC 2.0<br/>127.0.0.1:9100/mcp · tools/list · tools/call"]
+            NetStore["NetworkConditionStore<br/>network-conditions.json · 预设规则<br/>主机/端口 · 全局应用"]
+            Throttle["NetworkThrottleController<br/>上传/下载独立限速 · 延迟 · 丢包<br/>ThrottledByteStream"]
+            TLS["SecureTransportChannel<br/>TLS Server / Client · 系统信任校验"]
+            CA["CertificateAuthority<br/>Root CA · 动态站点证书 · PKCS#12"]
+            Models["CaptureFlow / HTTP Models<br/>HTTPBody · Query · mappedRuleName · mappingKind"]
+            Decode["HTTPContentDecoder<br/>gzip / deflate 解压"]
+            ClientInfo["ClientProcessResolver<br/>lsof → 应用名 / PID"]
+            LAN["ProxyConfiguration / LANAddressResolver<br/>listenHost · localProxyHost · IPv4 局域网地址发现"]
+            Portal["CertificatePortal<br/>HTML · iOS mobileconfig · Android DER · PEM"]
+            Manager["PluginManager actor<br/>注册 · 启停 · 顺序分析 · 错误隔离"]
+            Store["FlowStore @MainActor<br/>环形缓存 · 端点/路径前缀 · 内容/应用/域名筛选"]
+            Pinned["PinnedURLTree / StructuredPayloadParser<br/>路径前缀过滤 · JSON/Form 树形解析"]
+            Replay["FlowReplayBuilder<br/>重复 / 编辑并重复 / cURL"]
+            HAR["HARExporter<br/>HAR 1.2 · _packetLens 映射元数据"]
+        end
+
+        subgraph Plugins["Plugin Layer · API v1"]
+            Builtin["内置 Swift 插件<br/>MCP Mock Server · 性能 · 敏感信息 · 安全响应头"]
+            External["外置进程插件<br/>plugin.json · stdin/stdout JSON · 5s timeout"]
+        end
+    end
+
+    Client -->|"HTTP / CONNECT"| Proxy
+    Agent["智能体 / MCP Client<br/>Claude Code · Codex · 自定义 Agent"]
+    Agent -->|"JSON-RPC 2.0 · POST /mcp"| MCPServer
+    MCPServer --> MockStore
+    MockStore --> MockEngine
+    MockEngine -->|"Mock 响应"| Session
+    Session --> MockStore
+    NetUI <-->|"规则 / 状态 / 开关"| NetStore
+    NetStore --> Throttle
+    Throttle -->|"双向字节节流"| Session
+    Proxy --> Session
+    Session --> Parser
+    Session --> CA
+    CA --> TLS
+    Session --> TLS
+    TLS <-->|"TLS 1.2+<br/>HTTP / WebSocket bytes"| Upstream
+    Session -->|"streaming forward"| Upstream
+    Session --> Mapping
+    RuleStore --> Mapping
+    Mapping -->|"Map Local"| LocalResolver
+    LocalResolver -->|"本地响应"| Session
+    Mapping -->|"Map Remote target"| Session
+    Session --> Models
+    Session --> Decode
+    Session --> ClientInfo
+    Models --> Manager
+    Manager --> Builtin
+    Manager --> External
+    Manager -->|"annotated flow"| Store
+    MockUI <-->|"状态 / 场景 / Mock 开关"| MockStore
+    MockUI --> MCPServer
+    Session --> Store
+    Store --> HAR
+    Replay -->|"新请求"| Proxy
+    Store <-->|"状态 / 筛选 / 选择"| UI
+    Store <-->|"固定端点 / 路径前缀"| Pinned
+    Pinned <-->|"可折叠 URL 树 / TreeView"| PinnedUI
+    PinnedUI --> Sidebar
+    MapUI <--> RuleStore
+    SettingsUI <--> LAN
+    PortalUI --> Portal
+    Portal --> Session
+    LAN --> Proxy
+    CertUI --> CA
+    UI --> Replay
+
+    subgraph Roadmap["P3+ 演进位"]
+        HTTP2["HTTP/2 帧级解析 / TLS 1.3"]
+        WSFrames["WebSocket 帧结构化解析"]
+        Tools["断点 / 请求改写 / 模板化脚本响应 / 限速"]
+        Persistence["SQLite 持久化 / 大流量落盘 / 远程设备"]
+        RulePacks["可版本化映射规则包 / 团队共享"]
+    end
+
+    Session -.-> HTTP2
+    Session -.-> WSFrames
+    Manager -.-> Tools
+    Store -.-> Persistence
+    RuleStore -.-> RulePacks

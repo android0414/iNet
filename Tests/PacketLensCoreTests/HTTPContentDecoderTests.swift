@@ -1,0 +1,22 @@
+import Testing
+@testable import PacketLensCore
+
+@Suite("HTTPContentDecoder")
+struct HTTPContentDecoderTests {
+    @Test func decodesGzipBody() throws {
+        let bytes = Data([
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff,
+            0xab, 0x56, 0xca, 0x4d, 0x2d, 0x2e, 0x4e, 0x4c, 0x4f, 0x55,
+            0xb2, 0x52, 0xca, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0xd2, 0x51,
+            0x2a, 0x4b, 0xcc, 0x29, 0x05, 0xf2, 0x4d, 0x8c, 0x6a, 0x01,
+            0x66, 0xdf, 0xc8, 0x4c, 0x1e, 0x00, 0x00, 0x00
+        ])
+        let decoded = try #require(HTTPContentDecoder.decode(bytes, contentEncoding: "gzip"))
+        #expect(String(decoding: decoded, as: UTF8.self) == "{\"message\":\"hello\",\"value\":42}")
+    }
+
+    @Test func leavesUnknownEncodingUntouched() {
+        let body = HTTPBody(data: Data("plain".utf8))
+        #expect(HTTPContentDecoder.decodedBody(body, contentEncoding: "br") == body)
+    }
+}
