@@ -8,12 +8,15 @@
 
 **SwiftUI 네이티브 구현, MCP 서버와 플러그인 시스템 내장**
 
+**무료 및 오픈소스**
+
 > 캡처 / HTTPS 복호화 / Mock / 브레이크포인트 / 대역폭 제한을 한 곳에서. 내장 MCP로 Claude Code, Codex 같은 에이전트가 캡처 데이터를 직접 읽고 쓰며 파라미터 스위치·멀티 케이스 순환·복합 시나리오를 구성합니다. 플러그인 시스템은 내장 Swift와 외부 프로세스 두 가지 확장 방식을 지원합니다.
 
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · **한국어** · [Deutsch](./README.de.md) · [Français](./README.fr.md)
@@ -29,6 +32,7 @@
 iNet은 macOS 개발자를 위한 **로컬 네트워크 디버깅 프록시**입니다. 트래픽 캡처, HTTPS 중간자 복호화, 요청/응답 분석, 로컬/원격 매핑, Mock 데이터, 브레이크포인트, 요청 재전송, 플러그인 확장을 한 창에서 처리할 수 있습니다. 또한 **내장 MCP 서버**를 통해 Claude Code, Codex 등의 에이전트가 캡처 데이터를 직접 읽고 Mock 데이터를 생성·전환할 수 있습니다.
 
 - 🖥 **네이티브 경험**：SwiftUI + AppKit, Electron 없음, 서드파티 런타임 의존성 없음
+- 🆓 **무료 및 오픈소스**：MIT 라이선스, 완전 무료, 인앱 결제·구독·계정 없음, 소스와 설치 파일 모두 공개
 - 🧭 **드래그 가능한 워크벤치**：3펜 + 드래그 가능한 인스펙터, 기본 비율 21.6% / 25.7% / 52.7%
 - 🔒 **HTTPS MITM 복호화**：루트 CA 자동 생성, 호스트별 동적 사이트 인증서 발급, 앱 내 QR 코드로 휴대폰 인증서 설치
 - 📱 **휴대폰 캡처 바로 사용**：기본 수신 `0.0.0.0:9090`, IP와 포트만 입력하면 캡처 시작. HTTP는 인증서 불필요
@@ -254,7 +258,7 @@ Issue와 PR을 환영합니다!
 
 ## 라이선스
 
-본 프로젝트는 [MIT License](./LICENSE)로 공개됩니다：
+본 프로젝트는 [MIT License](./LICENSE)로 **무료 및 오픈소스** 공개됩니다：
 
 - Copyright (c) 2026 王文旭 (Wang Wenxu)
 - 저작권 표시와 본 허가 표시를 유지하면 사용, 수정, 배포, 상업적 이용이 가능합니다

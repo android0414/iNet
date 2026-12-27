@@ -8,12 +8,15 @@
 
 **Nativ mit SwiftUI entwickelt, mit integriertem MCP-Server und Plugin-System**
 
+**Kostenlos & Open Source**
+
 > Capture / HTTPS-Entschlüsselung / Mock / Breakpoints / Bandbreitenbegrenzung in einer App. Integriertes MCP lässt Agenten wie Claude Code und Codex Capturedaten direkt lesen und schreiben und Parameter-Schalter, Case-Rotation sowie kombinierte Szenarien orchestrieren. Das Plugin-System unterstützt integrierte Swift-Plugins und externe Prozess-Plugins.
 
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · **Deutsch** · [Français](./README.fr.md)
@@ -29,6 +32,7 @@
 iNet ist ein **lokaler Netzwerk-Debugging-Proxy für macOS-Entwickler**. In einem nativen Fenster erfassen Sie Traffic, entschlüsseln HTTPS per Man-in-the-Middle, analysieren Requests und Responses, mappen lokal oder remote, bedienen Mocks, debuggen mit Breakpoints, wiederholen Requests und erweitern alles mit Plugins. Zudem ist ein **integrierter MCP-Server** enthalten, mit dem Agenten wie Claude Code oder Codex Capturedaten lesen sowie Mock-Daten erzeugen und umschalten können.
 
 - 🖥 **Nativ**：SwiftUI + AppKit, kein Electron, keine Laufzeitabhängigkeiten von Drittanbietern
+- 🆓 **Kostenlos & Open Source**：MIT-Lizenz – völlig kostenlos, keine In-App-Käufe, Abos oder Konten; Quellcode und Installer sind öffentlich
 - 🧭 **Ziehbarer Arbeitsbereich**：Drei Spalten plus ziehbare Inspektoren, Standardverhältnis 21,6 % / 25,7 % / 52,7 %
 - 🔒 **HTTPS-MITM-Entschlüsselung**：automatisch erzeugte Root-CA, dynamische Zertifikate pro Host, QR-Code in der App für die Zertifikatsinstallation auf dem Smartphone
 - 📱 **Smartphone-Erfassung sofort nutzbar**：Standard-Listener `0.0.0.0:9090`, IP und Port eintragen und loslegen; HTTP benötigt kein Zertifikat
@@ -254,7 +258,7 @@ Issues und Pull Requests sind willkommen!
 
 ## Lizenz
 
-Dieses Projekt steht unter der [MIT License](./LICENSE):
+Dieses Projekt ist **kostenlos und Open Source** unter der [MIT License](./LICENSE):
 
 - Copyright (c) 2026 王文旭 (Wang Wenxu)
 - Nutzung, Änderung, Weitergabe und kommerzielle Nutzung sind erlaubt, solange Namensnennung und Lizenzhinweis erhalten bleiben

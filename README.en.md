@@ -8,10 +8,13 @@
 
 **Built natively with SwiftUI, with a built-in MCP server and plugin system**
 
+**Free & Open Source**
+
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · **English** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
@@ -27,6 +30,7 @@
 iNet is a **local network debugging proxy for macOS developers**. In one native window you can capture traffic, decrypt HTTPS, inspect requests and responses, map local or remote endpoints, serve mocks, debug with breakpoints, replay/edit requests, and extend everything with plugins. It also ships a **built-in MCP server**, so agents like Claude Code or Codex can read captured traffic and configure or switch mock data.
 
 - 🖥 **Truly native**: SwiftUI + AppKit, no Electron, no third-party runtime dependencies
+- 🆓 **Free & open source**: MIT licensed — completely free, no in-app purchases, subscriptions or accounts; full source and installers are public
 - 🧭 **Draggable workbench**: three-pane layout plus draggable inspectors, default 21.6% / 25.7% / 52.7%
 - 🔒 **HTTPS MITM decryption**: auto-generated Root CA, dynamic per-host certificates, in-app QR code for phone certificate install
 - 📱 **Phone capture out of the box**: listens on `0.0.0.0:9090`; plain HTTP capture needs no certificate
@@ -254,7 +258,7 @@ Issues and PRs are welcome!
 
 ## License
 
-This project is released under the [MIT License](./LICENSE):
+This project is **free and open source** under the [MIT License](./LICENSE):
 
 - Copyright (c) 2026 王文旭 (Wang Wenxu)
 - Use, modify, distribute and commercial use are permitted with attribution and this notice retained

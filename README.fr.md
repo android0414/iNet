@@ -8,12 +8,15 @@
 
 **Développé nativement en SwiftUI, avec un serveur MCP intégré et un système de plugins**
 
+**Gratuit & Open Source**
+
 > Capture / déchiffrement HTTPS / Mock / points d'arrêt / limitation de bande passante dans une seule app. Le MCP intégré permet aux agents comme Claude Code et Codex de lire et écrire les captures et d'orchestrer commutateurs de paramètres, rotations de cas et scénarios combinés. Le système de plugins prend en charge les plugins Swift intégrés et les plugins en processus externe.
 
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · **Français**
@@ -29,6 +32,7 @@
 iNet est un **proxy local de débogage réseau pour développeurs macOS**. Dans une seule fenêtre native, vous pouvez capturer le trafic, déchiffrer HTTPS par homme du milieu, analyser requêtes et réponses, mapper localement ou à distance, servir des mocks, déboguer avec des points d'arrêt, rejouer des requêtes et tout étendre avec des plugins. Il embarque aussi un **serveur MCP intégré** permettant aux agents comme Claude Code ou Codex de lire les captures et de configurer ou basculer les données mock.
 
 - 🖥 **Vraiment natif**：SwiftUI + AppKit, pas d'Electron, aucune dépendance d'exécution tierce
+- 🆓 **Gratuit & Open Source**：licence MIT — entièrement gratuit, sans achat intégré, abonnement ni compte ; code source et installateurs publics
 - 🧭 **Espace de travail à panneaux déplaçables**：trois panneaux plus inspecteurs redimensionnables, proportions par défaut 21,6 % / 25,7 % / 52,7 %
 - 🔒 **Déchiffrement HTTPS MITM**：Root CA générée automatiquement, certificats dynamiques par hôte, QR code dans l'app pour installer le certificat sur le téléphone
 - 📱 **Capture mobile immédiate**：écoute par défaut `0.0.0.0:9090`, il suffit de saisir l'IP et le port ; HTTP ne nécessite aucun certificat
@@ -254,7 +258,7 @@ Les Issues et PR sont les bienvenues !
 
 ## Licence
 
-Ce projet est publié sous la [MIT License](./LICENSE) :
+Ce projet est **gratuit et open source** sous la [MIT License](./LICENSE) :
 
 - Copyright (c) 2026 王文旭 (Wang Wenxu)
 - L'utilisation, la modification, la distribution et l'usage commercial sont autorisés sous réserve de conserver l'attribution et cette mention

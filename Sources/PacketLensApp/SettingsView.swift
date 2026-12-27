@@ -315,7 +315,7 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 LabeledContent("许可证") {
-                    Text("MIT License")
+                    Text("MIT License · 免费开源")
                         .foregroundStyle(.secondary)
                 }
             }

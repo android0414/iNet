@@ -8,12 +8,15 @@
 
 **原生 SwiftUI 打造，内置 MCP 与插件系统的高效抓包体验**
 
+**免费开源 · Free & Open Source**
+
 > 抓包 / HTTPS 解密 / Mock / 断点 / 限速一应俱全，内置 MCP 让 Claude Code、Codex 等智能体直接读写抓包数据并编排参数开关、多 case 循环与组合场景，插件系统支持内置 Swift 与外置进程两种扩展方式。
 
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 **中文** · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
@@ -29,6 +32,7 @@
 iNet 是一款面向 macOS 开发者的**本地网络调试代理**。你可以用它在一处完成流量抓取、HTTPS 中间人解密、请求与响应分析、本地/远程映射、Mock 数据、断点调试、重复请求与插件扩展；并且**内置 MCP 服务**，可以让 Claude Code、Codex 等智能体直接读取抓包数据、生成与切换 Mock 数据。
 
 - 🖥 **原生体验**：SwiftUI + AppKit，无 Electron，无第三方运行时依赖
+- 🆓 **免费开源**：MIT 许可，完全免费无内购、无订阅、无账号，源码与安装包全部公开
 - 🧭 **可拖拽工作台**：三栏 + 可拖拽检查器，默认 21.6% / 25.7% / 52.7% 比例
 - 🔒 **HTTPS 中间人解密**：自动生成 Root CA，按域名动态签发站点证书，应用内二维码一键让手机装证书
 - 📱 **手机抓包开箱即用**：默认监听 `0.0.0.0:9090`，手机填上 IP 与端口即可抓包；HTTP 免证书
@@ -254,7 +258,7 @@ docs/                            # 文档与设计图
 
 ## License
 
-本项目基于 [MIT License](./LICENSE) 开源：
+本项目基于 [MIT License](./LICENSE) **免费开源**：
 
 - Copyright (c) 2026 王文旭 (Wang Wenxu)
 - 保留署名与许可声明即可自由使用、修改、分发与商用
