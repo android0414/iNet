@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.50-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.51-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Télécharger le DMG (recommandé)
 
-1. Téléchargez `iNet-0.3.50.dmg` depuis [`releases/0.3.50/`](releases/0.3.50/) (ou utilisez le même installateur à la racine du dépôt)
+1. Téléchargez `iNet-0.3.51.dmg` depuis [`releases/0.3.51/`](releases/0.3.51/) (ou utilisez le même installateur à la racine du dépôt)
 2. Ouvrez-le et glissez **iNet.app** dans **Applications**
 3. Si Gatekeeper bloque le premier lancement : **Réglages Système → Confidentialité et sécurité → Ouvrir quand même**
 

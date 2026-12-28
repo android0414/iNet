@@ -509,6 +509,7 @@ struct JSONCodeTextView: NSViewRepresentable {
 final class JSONCodeScrollView: NSScrollView {
     override func tile() {
         super.tile()
+        ScrollBarStyler.configure(self)
         if rulersVisible, let ruler = verticalRulerView, ruler.ruleThickness > 0 {
             var origin = contentView.bounds.origin
             if origin.x == 0 {
