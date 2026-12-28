@@ -311,3 +311,102 @@ struct JSONDefaultFoldTests {
         #expect(!analysis.defaultCollapsedStarts(minimumLevel: 3).isEmpty)
     }
 }
+
+@Suite("JSON validation and punctuation normalization")
+struct JSONValidationTests {
+    @Test func validatesAndFormatsJSON() throws {
+        let result = JSONCodeFormatter.validate(#"{"b":2,"a":1}"#)
+        let formatted = try result.get()
+        #expect(formatted.contains("\n"))
+        #expect(formatted.range(of: "\"a\"")!.lowerBound < formatted.range(of: "\"b\"")!.lowerBound)
+        #expect(JSONCodeFormatter.prettyPrintedIfValid(#"{"a":1}"#) != nil)
+    }
+
+    @Test func reportsJSONValidationErrorsWithLocation() {
+        let invalid = "{\n  \"a\": 1,\n  \"b\": }\n}"
+        guard case .failure(let error) = JSONCodeFormatter.validate(invalid) else {
+            Issue.record("Expected validation failure")
+            return
+        }
+        #expect(error.line == 3)
+        #expect(error.column != nil)
+        #expect(!error.description.isEmpty)
+    }
+
+    @Test func rejectsEmptyOrNonJSONText() {
+        #expect(JSONCodeFormatter.validationError(for: "  ") != nil)
+        #expect(JSONCodeFormatter.validationError(for: "plain text") != nil)
+        #expect(JSONCodeFormatter.prettyPrintedIfValid("plain text") == nil)
+    }
+
+    @Test func normalizesChineseFullWidthPunctuation() {
+        let input = "｛“key”：［１，２］｝"
+        let normalized = FullWidthPunctuationNormalizer.normalize(input)
+        #expect(normalized.contains("{"))
+        #expect(normalized.contains("\"key\""))
+        #expect(normalized.contains(":"))
+        #expect(normalized.contains(","))
+        #expect(FullWidthPunctuationNormalizer.containsFullWidthPunctuation(input))
+        #expect(!FullWidthPunctuationNormalizer.containsFullWidthPunctuation(normalized))
+        #expect(FullWidthPunctuationNormalizer.normalize(#"{"a": 1}"#) == #"{"a": 1}"#)
+    }
+
+    @Test func normalizesASCIISymbolsFromMixedPunctuation() {
+        let input = "｛\n  “name”： ‘value’，\n  ［１］： true\n｝"
+        let normalized = FullWidthPunctuationNormalizer.normalize(input)
+        #expect(normalized == "{\n  \"name\": 'value',\n  [１]: true\n}")
+    }
+
+    @Test func streamingSearchDeliversChunks() {
+        let lines = (0..<1200).map { index in index == 700 ? "  \"needle\": true" : "  \"value\": \(index)" }
+        var delivered: [JSONCodeSearchMatch] = []
+        JSONCodeSearch.scan(query: "needle", lines: lines) { delivered.append(contentsOf: $0) }
+        #expect(delivered.count == 1)
+        #expect(delivered.first?.lineIndex == 700)
+    }
+
+    @Test func autoPairsBracesBracketsAndQuotes() {
+        #expect(JSONAutoPairer.action(forTyped: "{", in: "", selectedRange: NSRange(location: 0, length: 0))
+            == .insert(replacement: "{}", selectionAfter: NSRange(location: 1, length: 0)))
+        #expect(JSONAutoPairer.action(forTyped: "[", in: "", selectedRange: NSRange(location: 0, length: 0))
+            == .insert(replacement: "[]", selectionAfter: NSRange(location: 1, length: 0)))
+        #expect(JSONAutoPairer.action(forTyped: "\"", in: "", selectedRange: NSRange(location: 0, length: 0))
+            == .insert(replacement: "\"\"", selectionAfter: NSRange(location: 1, length: 0)))
+    }
+
+    @Test func autoPairsWrapExistingSelection() {
+        let action = JSONAutoPairer.action(
+            forTyped: "{",
+            in: "key",
+            selectedRange: NSRange(location: 0, length: 3)
+        )
+        #expect(action == .insert(replacement: "{key}", selectionAfter: NSRange(location: 1, length: 3)))
+    }
+
+    @Test func typingCloserSkipsExistingCloser() {
+        #expect(JSONAutoPairer.action(forTyped: "}", in: "{}", selectedRange: NSRange(location: 1, length: 0))
+            == .moveCaret(2))
+        #expect(JSONAutoPairer.action(forTyped: "]", in: "[]", selectedRange: NSRange(location: 1, length: 0))
+            == .moveCaret(2))
+        let quote = JSONAutoPairer.action(forTyped: "\"", in: "\"\"", selectedRange: NSRange(location: 1, length: 0))
+        #expect(quote == .moveCaret(2))
+    }
+
+    @Test func backspaceRemovesEmptyPairs() {
+        #expect(JSONAutoPairer.backspaceDeletionRange(in: "{}", selectedRange: NSRange(location: 1, length: 0))
+            == NSRange(location: 0, length: 2))
+        #expect(JSONAutoPairer.backspaceDeletionRange(in: "[]", selectedRange: NSRange(location: 1, length: 0))
+            == NSRange(location: 0, length: 2))
+        #expect(JSONAutoPairer.backspaceDeletionRange(in: "\"\"", selectedRange: NSRange(location: 1, length: 0))
+            == NSRange(location: 0, length: 2))
+        #expect(JSONAutoPairer.backspaceDeletionRange(in: "{}x", selectedRange: NSRange(location: 1, length: 0))
+            == NSRange(location: 0, length: 2))
+        #expect(JSONAutoPairer.backspaceDeletionRange(in: "{}", selectedRange: NSRange(location: 2, length: 0)) == nil)
+    }
+
+    @Test func autoPairDoesNotDuplicateQuotesInsideString() {
+        #expect(JSONAutoPairer.action(forTyped: "\"", in: "\"abc", selectedRange: NSRange(location: 4, length: 0)) == nil)
+        #expect(JSONAutoPairer.action(forTyped: "{", in: "\"abc", selectedRange: NSRange(location: 4, length: 0))
+            == .insert(replacement: "{}", selectionAfter: NSRange(location: 5, length: 0)))
+    }
+}

@@ -412,6 +412,7 @@ struct InspectorKeyValueTable: View {
 struct InspectorTextView: View {
     let text: String
     let placeholder: String
+    var focusToken: Int = 0
 
     var body: some View {
         if text.isEmpty {
@@ -422,7 +423,7 @@ struct InspectorTextView: View {
                 .padding(12)
                 .background(Theme.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else {
-            MonospacedTextEditor(text: text)
+            MonospacedTextEditor(text: text, focusToken: focusToken)
             .background(Theme.codeBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -434,9 +435,11 @@ struct InspectorTextView: View {
 
 private struct MonospacedTextEditor: NSViewRepresentable {
     let text: String
+    var focusToken: Int = 0
 
     final class Coordinator {
         var lastText: String?
+        var lastFocusToken = Int.min
     }
 
     func makeCoordinator() -> Coordinator {
@@ -450,14 +453,23 @@ private struct MonospacedTextEditor: NSViewRepresentable {
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
-        if let textView = scrollView.documentView as? NSTextView {
+        if let textView = scrollView.documentView as? InspectorSelectableTextView {
             configure(textView)
         }
         return scrollView
     }
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? InspectorSelectableTextView else { return }
+        if focusToken != context.coordinator.lastFocusToken {
+            context.coordinator.lastFocusToken = focusToken
+            if focusToken > 0 {
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, let window = textView.window else { return }
+                    window.makeFirstResponder(textView)
+                }
+            }
+        }
         guard context.coordinator.lastText != text else { return }
         textView.string = text
         context.coordinator.lastText = text
@@ -486,6 +498,19 @@ private struct MonospacedTextEditor: NSViewRepresentable {
         textView.isAutomaticSpellingCorrectionEnabled = false
         textView.isAutomaticLinkDetectionEnabled = false
         textView.usesFindBar = false
+    }
+}
+
+/// Read-only selectable NSTextView for inspector bodies; supports Ctrl+A as Select All
+/// in addition to the standard ⌘A shortcut.
+final class InspectorSelectableTextView: NSTextView {
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            selectAll(nil)
+            return
+        }
+        super.keyDown(with: event)
     }
 }
 

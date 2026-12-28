@@ -1,3 +1,4 @@
+import PacketLensCore
 import AppKit
 import SwiftUI
 
@@ -6,10 +7,12 @@ struct LineNumberedTextEditor: NSViewRepresentable {
     @Binding var text: String
     var isEditable: Bool = true
     var fontSize: CGFloat = 11.5
+    var focusToken: Int = 0
 
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: LineNumberedTextEditor
         var isUpdating = false
+        var lastFocusToken = Int.min
 
         init(_ parent: LineNumberedTextEditor) {
             self.parent = parent
@@ -36,7 +39,16 @@ struct LineNumberedTextEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
+        let scrollView = NSScrollView()
+        let textView = PunctuationNormalizingTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = false
+        scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
@@ -44,7 +56,7 @@ struct LineNumberedTextEditor: NSViewRepresentable {
         scrollView.borderType = .noBorder
         scrollView.scrollerStyle = .overlay
 
-        guard let textView = scrollView.documentView as? NSTextView else {
+        guard let textView = scrollView.documentView as? PunctuationNormalizingTextView else {
             return scrollView
         }
         configure(textView, coordinator: context.coordinator)
@@ -63,9 +75,18 @@ struct LineNumberedTextEditor: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
-        guard let textView = scrollView.documentView as? NSTextView else { return }
+        guard let textView = scrollView.documentView as? PunctuationNormalizingTextView else { return }
         textView.isEditable = isEditable
         textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        if focusToken != context.coordinator.lastFocusToken {
+            context.coordinator.lastFocusToken = focusToken
+            if focusToken > 0 {
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, let window = textView.window else { return }
+                    window.makeFirstResponder(textView)
+                }
+            }
+        }
         if textView.string != text {
             context.coordinator.isUpdating = true
             let selectedRanges = textView.selectedRanges
@@ -111,6 +132,97 @@ struct LineNumberedTextEditor: NSViewRepresentable {
             textView.isIncrementalSearchingEnabled = false
             textView.usesFindBar = false
         }
+    }
+}
+
+/// Editable NSTextView used by replay / breakpoint / mock editors. It converts full-width
+/// Chinese IME punctuation into ASCII symbols while leaving marked composition text alone.
+final class PunctuationNormalizingTextView: NSTextView {
+    private var isApplyingAutoPair = false
+
+    override func keyDown(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            selectAll(nil)
+            return
+        }
+        if isEditable, !hasMarkedText(), !isApplyingAutoPair {
+            if event.keyCode == 51 { // delete (backspace)
+                if let range = JSONAutoPairer.backspaceDeletionRange(
+                    in: string,
+                    selectedRange: selectedRange()
+                ) {
+                    setSelectedRange(range)
+                    deleteBackward(nil)
+                    return
+                }
+            }
+            if let characters = event.characters, characters.count == 1,
+               let action = JSONAutoPairer.action(
+                   forTyped: characters,
+                   in: string,
+                   selectedRange: selectedRange()
+               ) {
+                applyAutoPair(action)
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    private func applyAutoPair(_ action: JSONAutoPairer.Action) {
+        switch action {
+        case .moveCaret(let location):
+            setSelectedRange(NSRange(location: location, length: 0))
+        case .insert(let replacement, let selectionAfter):
+            let selection = selectedRange()
+            isApplyingAutoPair = true
+            defer { isApplyingAutoPair = false }
+            insertText(replacement, replacementRange: selection)
+            if selectedRange() != selectionAfter {
+                setSelectedRange(selectionAfter)
+            }
+        }
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if !hasMarkedText(), !isApplyingAutoPair {
+            if let plain = string as? String {
+                let normalized = FullWidthPunctuationNormalizer.normalize(plain)
+                let targetRange = replacementRange.location == NSNotFound
+                    ? selectedRange()
+                    : replacementRange
+                if isEditable, let action = JSONAutoPairer.action(
+                    forTyped: normalized,
+                    in: self.string,
+                    selectedRange: targetRange
+                ) {
+                    applyAutoPair(action)
+                    return
+                }
+                super.insertText(normalized, replacementRange: replacementRange)
+                return
+            }
+            if let attributed = string as? NSAttributedString {
+                let normalized = FullWidthPunctuationNormalizer.normalize(attributed.string)
+                if normalized != attributed.string {
+                    super.insertText(normalized, replacementRange: replacementRange)
+                    return
+                }
+            }
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    override func didChangeText() {
+        super.didChangeText()
+        guard !hasMarkedText(), FullWidthPunctuationNormalizer.containsFullWidthPunctuation(string) else { return }
+        let normalized = FullWidthPunctuationNormalizer.normalize(string)
+        guard normalized != string else { return }
+        let selection = selectedRange()
+        string = normalized
+        let length = (string as NSString).length
+        setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
     }
 }
 

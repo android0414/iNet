@@ -10,6 +10,8 @@ struct JSONCodeEditorView: View {
     var defaultCollapsedLevel: Int = 0
     var showsSearchBar: Bool = true
     var placeholder: String = "粘贴或输入 JSON 内容"
+    /// Increment this token to move keyboard focus into the editor body.
+    var focusToken: Int = 0
 
     @State private var lines: [JSONCodeEditorLine] = []
     @State private var foldEnds: [Int: Int] = [:]
@@ -25,10 +27,10 @@ struct JSONCodeEditorView: View {
     @State private var scrollRequest: JSONCodeScrollTarget?
     @State private var buildGeneration = 0
     @State private var isLoading = false
-
-    private var joinedText: String {
-        lines.map(\.text).joined(separator: "\n")
-    }
+    @State private var lineTexts: [String] = []
+    @State private var lastSyncedText = ""
+    @State private var pendingEditText: String?
+    @State private var editDebounceTask: Task<Void, Never>?
 
     private var isEmptyDocument: Bool {
         lines.isEmpty || (lines.count == 1 && lines[0].text.isEmpty)
@@ -49,14 +51,13 @@ struct JSONCodeEditorView: View {
     }
 
     private func computeVisibleLines() -> [JSONCodeVisibleLine] {
-        let sourceLines = lines.map(\.text)
         var result: [JSONCodeVisibleLine] = []
         var skipUntil = -1
         for line in lines {
             if line.id <= skipUntil { continue }
             if collapsedStarts.contains(line.id), let end = line.foldEnd {
                 let compact = JSONCodePreview.compact(
-                    lines: sourceLines,
+                    lines: lineTexts,
                     startLine: line.id,
                     endLine: end,
                     maxCharacters: 160
@@ -116,16 +117,18 @@ struct JSONCodeEditorView: View {
             if !hasBuilt {
                 build(from: text, applyDefaultFolds: true)
             } else {
-                recomputeMatches(resetCurrent: true)
-                jumpToFirstMatchIfNeeded()
+                if text != lastSyncedText {
+                    build(from: text, applyDefaultFolds: false)
+                } else {
+                    recomputeMatches(resetCurrent: true)
+                    jumpToFirstMatchIfNeeded()
+                }
             }
         }
-        .onChange(of: lines.count) { _, _ in
-            recomputeMatches(resetCurrent: true)
-            jumpToFirstMatchIfNeeded()
-        }
         .onChange(of: text) { _, newValue in
-            guard newValue != joinedText else { return }
+            // Edits coming from our own NSTextView are applied incrementally; only
+            // external text replacements (paste from parent, file load, clear) need a rebuild.
+            guard newValue != lastSyncedText else { return }
             build(from: newValue, applyDefaultFolds: true)
         }
         .onChange(of: searchText) { _, _ in
@@ -150,7 +153,7 @@ struct JSONCodeEditorView: View {
             previews[item.line.id] = indent + (item.collapsedPreview ?? "")
         }
         return JSONCodeTextView(
-            lines: lines.map(\.text),
+            lines: lineTexts,
             visibleLineIDs: visible.map(\.id),
             visibleDepths: visible.map(\.line.visualDepth),
             collapsedIDs: collapsedStarts,
@@ -176,7 +179,8 @@ struct JSONCodeEditorView: View {
             } : nil,
             onExpandAllFolds: editable ? {
                 expandAllFolds()
-            } : nil
+            } : nil,
+            focusToken: focusToken
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -287,6 +291,40 @@ struct JSONCodeEditorView: View {
         let generation = buildGeneration
         let collapseLevel = defaultCollapsedLevel
         isLoading = true
+        editDebounceTask?.cancel()
+        pendingEditText = nil
+        lastSyncedText = source
+        if source.utf8.count <= 32_768 {
+            // Small bodies (the common case) parse synchronously so opening a request or
+            // pasting a short JSON gives instant feedback.
+            let rawLines = source.components(separatedBy: "\n")
+            let analysis = JSONCodeAnalyzer.analyze(lines: rawLines)
+            let newFoldEnds = analysis.foldEnds
+            let computedPaths = JSONCodePathAnalyzer.paths(lines: rawLines)
+            let editorLines = rawLines.enumerated().map { index, lineText in
+                JSONCodeEditorLine(
+                    id: index,
+                    text: lineText,
+                    visualDepth: JSONCodeLayout.leadingSpaces(in: lineText) / 2,
+                    foldEnd: newFoldEnds[index],
+                    ancestorFolds: analysis.ancestorFolds(forLine: index)
+                )
+            }
+            lines = editorLines
+            lineTexts = rawLines
+            foldEnds = newFoldEnds
+            collapsedStarts = applyDefaultFolds && collapseLevel > 0
+                ? analysis.defaultCollapsedStarts(minimumLevel: collapseLevel)
+                : []
+            linePaths = computedPaths
+            refreshVisibleLines()
+            hasBuilt = true
+            isLoading = false
+            documentRevision &+= 1
+            recomputeMatches(resetCurrent: true)
+            jumpToFirstMatchIfNeeded()
+            return
+        }
         Task.detached(priority: .userInitiated) {
             let rawLines = source.components(separatedBy: "\n")
             let analysis = JSONCodeAnalyzer.analyze(lines: rawLines)
@@ -307,6 +345,7 @@ struct JSONCodeEditorView: View {
             await MainActor.run {
                 guard generation == self.buildGeneration else { return }
                 self.lines = editorLines
+                self.lineTexts = rawLines
                 self.foldEnds = newFoldEnds
                 if applyDefaultFolds {
                     self.collapsedStarts = defaultFolds
@@ -318,6 +357,8 @@ struct JSONCodeEditorView: View {
                 self.hasBuilt = true
                 self.isLoading = false
                 self.documentRevision &+= 1
+                self.recomputeMatches(resetCurrent: true)
+                self.jumpToFirstMatchIfNeeded()
             }
         }
     }
@@ -341,17 +382,120 @@ struct JSONCodeEditorView: View {
     }
 
     private func updateDocumentText(_ newText: String) {
-        guard newText != joinedText else { return }
-        build(from: newText, applyDefaultFolds: false)
-        recomputeMatches(resetCurrent: false)
+        guard newText != lastSyncedText else { return }
+        lastSyncedText = newText
+        pendingEditText = newText
         if text != newText {
             text = newText
+        }
+        scheduleEditAnalysis()
+    }
+
+    private func scheduleEditAnalysis() {
+        editDebounceTask?.cancel()
+        editDebounceTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled, let source = pendingEditText else { return }
+            pendingEditText = nil
+            applyInlineEdit(source)
+        }
+    }
+
+    /// Incremental analysis for live typing: only the changed line range is re-analyzed
+    /// and only affected lines are refreshed instead of re-parsing the whole document.
+    private func applyInlineEdit(_ source: String) {
+        let newTexts = source.components(separatedBy: "\n")
+        let oldTexts = lineTexts
+        guard newTexts != oldTexts else { return }
+
+        let oldCount = oldTexts.count
+        let newCount = newTexts.count
+        var prefix = 0
+        while prefix < oldCount, prefix < newCount, oldTexts[prefix] == newTexts[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < oldCount - prefix,
+              suffix < newCount - prefix,
+              oldTexts[oldCount - 1 - suffix] == newTexts[newCount - 1 - suffix] {
+            suffix += 1
+        }
+        let oldMiddleRange = prefix..<(oldCount - suffix)
+        let newMiddleRange = prefix..<(newCount - suffix)
+
+        // Determine whether structural analysis is needed. Structural characters or
+        // multi-line edits require a full re-analysis; single-line value edits only need
+        // a new entry for that line.
+        let sameLineCount = oldCount == newCount
+        let singleLineEdit = sameLineCount && newMiddleRange.count == 1
+        let touchesStructure = newMiddleRange.contains { index in
+            let line = newTexts[index]
+            return line.contains("{") || line.contains("}") || line.contains("[") || line.contains("]")
+        }
+        let requiresStructural = !singleLineEdit || touchesStructure
+
+        buildGeneration &+= 1
+        let generation = buildGeneration
+        let collapseLevel = defaultCollapsedLevel
+
+        if !requiresStructural {
+            // Fast path: update the affected line in place without touching other lines.
+            let index = newMiddleRange.lowerBound
+            guard index < lines.count else { return }
+            let text = newTexts[index]
+            var updatedTexts = oldTexts
+            updatedTexts[index] = text
+            var updatedLines = lines
+            updatedLines[index] = JSONCodeEditorLine(
+                id: index,
+                text: text,
+                visualDepth: JSONCodeLayout.leadingSpaces(in: text) / 2,
+                foldEnd: updatedLines[index].foldEnd,
+                ancestorFolds: updatedLines[index].ancestorFolds
+            )
+            lineTexts = updatedTexts
+            lines = updatedLines
+            if collapsedStarts.contains(index) { collapsedStarts.remove(index) }
+            refreshVisibleLines()
+            documentRevision &+= 1
+            recomputeMatches(resetCurrent: false)
+            return
+        }
+
+        isLoading = false
+        Task.detached(priority: .userInitiated) {
+            let analysis = JSONCodeAnalyzer.analyze(lines: newTexts)
+            let newFoldEnds = analysis.foldEnds
+            let computedPaths = JSONCodePathAnalyzer.paths(lines: newTexts)
+            let editorLines = newTexts.enumerated().map { index, lineText in
+                JSONCodeEditorLine(
+                    id: index,
+                    text: lineText,
+                    visualDepth: JSONCodeLayout.leadingSpaces(in: lineText) / 2,
+                    foldEnd: newFoldEnds[index],
+                    ancestorFolds: analysis.ancestorFolds(forLine: index)
+                )
+            }
+            let defaultFolds = collapseLevel > 0
+                ? analysis.defaultCollapsedStarts(minimumLevel: collapseLevel)
+                : []
+            await MainActor.run {
+                guard generation == self.buildGeneration, self.lastSyncedText == source else { return }
+                self.lines = editorLines
+                self.lineTexts = newTexts
+                self.foldEnds = newFoldEnds
+                self.collapsedStarts = Set(defaultFolds)
+                self.linePaths = computedPaths
+                self.refreshVisibleLines()
+                self.documentRevision &+= 1
+                self.recomputeMatches(resetCurrent: false)
+            }
         }
     }
 
     private func recomputeMatches(resetCurrent: Bool) {
         let query = normalizedSearchQuery
-        let sourceLines = lines.map(\.text)
+        let sourceLines = lineTexts
         if query.isEmpty || sourceLines.count < 2_000 {
             applyMatches(JSONCodeSearch.matches(query: query, lines: sourceLines), resetCurrent: resetCurrent)
             return

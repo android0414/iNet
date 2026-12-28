@@ -93,6 +93,9 @@ final class ComposeRequestState: ObservableObject {
     @Published var rawText: String
     @Published var rawIsValid: Bool = true
     @Published var showsFormConversionHint: Bool = false
+    @Published private(set) var bodyStatus: ComposeBodyStatus = .empty
+    @Published private(set) var bodyValidationMessage: String?
+    private var bodyValidationTask: Task<Void, Never>?
 
     private var isSyncing = false
     private let sessionMethods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
@@ -162,19 +165,6 @@ final class ComposeRequestState: ObservableObject {
 
     var canEditForm: Bool {
         bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isFormBody
-    }
-
-    var bodyStatus: ComposeBodyStatus {
-        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return .empty }
-        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
-            if (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) != nil {
-                return .validJSON
-            }
-            return .invalidJSON
-        }
-        if isFormBody { return .form }
-        return .text
     }
 
     var resolvedTarget: ResolvedRequestTarget? {
@@ -253,6 +243,34 @@ final class ComposeRequestState: ObservableObject {
             }
         }
         refreshRawText()
+        scheduleBodyValidation(for: value)
+    }
+
+    private func scheduleBodyValidation(for value: String) {
+        bodyValidationTask?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            bodyStatus = .empty
+            bodyValidationMessage = nil
+            return
+        }
+        if !(trimmed.hasPrefix("{") || trimmed.hasPrefix("[")) {
+            bodyStatus = isFormBody ? .form : .text
+            bodyValidationMessage = nil
+            return
+        }
+        bodyValidationTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled, self.bodyText == value else { return }
+            switch JSONCodeFormatter.validate(value) {
+            case .success:
+                self.bodyStatus = .validJSON
+                self.bodyValidationMessage = nil
+            case .failure(let error):
+                self.bodyStatus = .invalidJSON
+                self.bodyValidationMessage = error.description
+            }
+        }
     }
 
     func updateRowKey(kind: ComposeKeyValueKind, id: UUID, value: String) {
@@ -358,6 +376,7 @@ final class ComposeRequestState: ObservableObject {
             ComposeRequestCodec.formPairs(from: parsed.body).map { ComposeKV(key: $0.key, value: $0.value) }
         )
         isSyncing = false
+        scheduleBodyValidation(for: bodyText)
     }
 
     func replaceRequest(method: String, url: String, headers: [HTTPHeader], body: Data) {
@@ -374,6 +393,7 @@ final class ComposeRequestState: ObservableObject {
         )
         isSyncing = false
         refreshRawText()
+        scheduleBodyValidation(for: bodyText)
     }
 
     // MARK: - Helpers
@@ -423,6 +443,7 @@ final class ComposeRequestState: ObservableObject {
             bodyText = newBody
             isSyncing = false
             syncContentLengthHeader()
+            scheduleBodyValidation(for: newBody)
         }
         if !currentHeaders.containsHeader(named: "Content-Type") {
             appendHeader(name: "Content-Type", value: "application/x-www-form-urlencoded")
@@ -478,8 +499,11 @@ final class ComposeResponseState: ObservableObject {
     @Published var bodyText: String
     @Published var rawText: String
     @Published var rawIsValid: Bool = true
+    @Published private(set) var bodyStatus: ComposeBodyStatus = .empty
+    @Published private(set) var bodyValidationMessage: String?
 
     private var isSyncing = false
+    private var bodyValidationTask: Task<Void, Never>?
 
     init(statusCode: Int, reason: String, headers: [HTTPHeader], body: Data) {
         let resolvedReason = reason.isEmpty ? ComposeRequestCodec.defaultReason(for: statusCode) : reason
@@ -494,6 +518,7 @@ final class ComposeResponseState: ObservableObject {
             headers: headers,
             body: displayBody
         )
+        updateBodyStatusImmediately(for: displayBody)
     }
 
     var currentHeaders: [HTTPHeader] {
@@ -513,22 +538,57 @@ final class ComposeResponseState: ObservableObject {
         )
     }
 
-    var bodyStatus: ComposeBodyStatus {
-        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return .empty }
-        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
-            if (try? JSONSerialization.jsonObject(with: Data(trimmed.utf8))) != nil {
-                return .validJSON
-            }
-            return .invalidJSON
-        }
-        return .text
-    }
-
     func setBody(_ value: String) {
         guard !isSyncing, value != bodyText else { return }
         bodyText = value
         refreshRawText()
+        scheduleBodyValidation(for: value)
+    }
+
+    private func updateBodyStatusImmediately(for value: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            bodyStatus = .empty
+            bodyValidationMessage = nil
+        } else if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+            if case .failure(let error) = JSONCodeFormatter.validate(value) {
+                bodyStatus = .invalidJSON
+                bodyValidationMessage = error.description
+            } else {
+                bodyStatus = .validJSON
+                bodyValidationMessage = nil
+            }
+        } else {
+            bodyStatus = .text
+            bodyValidationMessage = nil
+        }
+    }
+
+    private func scheduleBodyValidation(for value: String) {
+        bodyValidationTask?.cancel()
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            bodyStatus = .empty
+            bodyValidationMessage = nil
+            return
+        }
+        if !(trimmed.hasPrefix("{") || trimmed.hasPrefix("[")) {
+            bodyStatus = .text
+            bodyValidationMessage = nil
+            return
+        }
+        bodyValidationTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled, self.bodyText == value else { return }
+            switch JSONCodeFormatter.validate(value) {
+            case .success:
+                self.bodyStatus = .validJSON
+                self.bodyValidationMessage = nil
+            case .failure(let error):
+                self.bodyStatus = .invalidJSON
+                self.bodyValidationMessage = error.description
+            }
+        }
     }
 
     func updateRowKey(id: UUID, value: String) {
@@ -574,6 +634,7 @@ final class ComposeResponseState: ObservableObject {
         headerRows = Self.withTrailingBlank(parsed.headers.map { ComposeKV(key: $0.name, value: $0.value) })
         bodyText = parsed.body
         isSyncing = false
+        scheduleBodyValidation(for: bodyText)
     }
 
     private static func withTrailingBlank(_ rows: [ComposeKV]) -> [ComposeKV] {

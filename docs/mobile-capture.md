@@ -1,6 +1,6 @@
 # 手机抓包与局域网调试
 
-iNet 0.3.54 默认开启「局域网设备（手机抓包）」监听模式。手机可以通过同一 Wi-Fi 手动配置 HTTP 代理，将流量转发到 Mac 上的 PacketLens。HTTP 抓包无需在手机上安装证书，只有需要解密 HTTPS 正文时才安装 PacketLens Root CA。
+iNet 0.3.55 默认开启「局域网设备（手机抓包）」监听模式。手机可以通过同一 Wi-Fi 手动配置 HTTP 代理，将流量转发到 Mac 上的 PacketLens。HTTP 抓包无需在手机上安装证书，只有需要解密 HTTPS 正文时才安装 PacketLens Root CA。
 
 ## 为什么手机抓不到流量
 

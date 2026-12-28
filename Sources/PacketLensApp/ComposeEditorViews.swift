@@ -142,6 +142,7 @@ struct ComposeKeyValueTableView: View {
 struct ComposeBodyEditorView: View {
     @ObservedObject var state: ComposeRequestState
     var isEditable: Bool = true
+    var focusToken: Int = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -167,8 +168,21 @@ struct ComposeBodyEditorView: View {
                     get: { state.bodyText },
                     set: { state.setBody($0) }
                 ),
-                isEditable: isEditable
+                isEditable: isEditable,
+                focusToken: focusToken
             )
+            if let message = state.bodyValidationMessage {
+                HStack(spacing: 5) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                    Text("JSON 格式错误：\(message)")
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(Theme.red)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(Theme.red.opacity(0.08))
+            }
         }
     }
 
@@ -234,6 +248,7 @@ struct ComposeRequestPanelView: View {
     var isEditable: Bool = true
     var showsTemplateMenu: Bool = true
     var onTemplate: ((ComposeTemplate) -> Void)?
+    @State private var bodyFocusToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -248,6 +263,9 @@ struct ComposeRequestPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.panelBackground)
+        .onChange(of: tab) { _, newTab in
+            if newTab == .body { bodyFocusToken += 1 }
+        }
     }
 
     @ViewBuilder
@@ -270,7 +288,7 @@ struct ComposeRequestPanelView: View {
                 onDelete: { state.deleteRow(kind: .query, id: $0) }
             )
         case .body:
-            ComposeBodyEditorView(state: state, isEditable: isEditable)
+            ComposeBodyEditorView(state: state, isEditable: isEditable, focusToken: bodyFocusToken)
         case .form:
             if state.canEditForm || !isEditable {
                 ComposeKeyValueTableView(
@@ -339,6 +357,7 @@ struct ComposeResponsePanelView: View {
     @Binding var tab: ComposeResponseTab
     var isEditable: Bool = true
     var subtitle: String?
+    @State private var bodyFocusToken = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -349,6 +368,9 @@ struct ComposeResponsePanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.panelBackground)
+        .onChange(of: tab) { _, newTab in
+            if newTab == .body { bodyFocusToken += 1 }
+        }
     }
 
     private var header: some View {
@@ -416,8 +438,21 @@ struct ComposeResponsePanelView: View {
                         get: { state.bodyText },
                         set: { state.setBody($0) }
                     ),
-                    isEditable: isEditable
+                    isEditable: isEditable,
+                    focusToken: bodyFocusToken
                 )
+                if let message = state.bodyValidationMessage {
+                    HStack(spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("JSON 格式错误：\(message)")
+                        Spacer(minLength: 0)
+                    }
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Theme.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Theme.red.opacity(0.08))
+                }
             }
         case .raw:
             VStack(spacing: 0) {

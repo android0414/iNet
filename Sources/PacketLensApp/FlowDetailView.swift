@@ -455,6 +455,8 @@ private struct RequestMessagePanel: View {
     let masked: Bool
     @EnvironmentObject private var model: AppModel
     @State private var bodyFilter = ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_BODY_FILTER"] ?? ""
+    @State private var bodyFocusToken = 0
+    @State private var lastFocusedFlowID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -465,6 +467,19 @@ private struct RequestMessagePanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: flow.id) { _, _ in
             bodyFilter = ""
+            if selectedTab == .body, lastFocusedFlowID != flow.id {
+                lastFocusedFlowID = flow.id
+                bodyFocusToken += 1
+            }
+        }
+        .onAppear {
+            if selectedTab == .body, lastFocusedFlowID != flow.id {
+                lastFocusedFlowID = flow.id
+                DispatchQueue.main.async { bodyFocusToken += 1 }
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .body { bodyFocusToken += 1 }
         }
     }
 
@@ -562,7 +577,8 @@ private struct RequestMessagePanel: View {
                     contentEncoding: contentEncoding
                 ),
                 emptyText: flow.kind == .tunnel ? "CONNECT 请求没有正文" : "没有请求正文",
-                filterText: $bodyFilter
+                filterText: $bodyFilter,
+                focusToken: bodyFocusToken
             )
             .padding(8)
         case .form:
@@ -681,6 +697,8 @@ private struct ResponseMessagePanel: View {
     @Binding var selectedTab: ResponsePanelTab
     let masked: Bool
     @State private var bodyFilter = ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_BODY_FILTER"] ?? ""
+    @State private var bodyFocusToken = 0
+    @State private var lastFocusedFlowID: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -691,6 +709,19 @@ private struct ResponseMessagePanel: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onChange(of: flow.id) { _, _ in
             bodyFilter = ""
+            if selectedTab == .body, lastFocusedFlowID != flow.id {
+                lastFocusedFlowID = flow.id
+                bodyFocusToken += 1
+            }
+        }
+        .onAppear {
+            if selectedTab == .body, lastFocusedFlowID != flow.id {
+                lastFocusedFlowID = flow.id
+                DispatchQueue.main.async { bodyFocusToken += 1 }
+            }
+        }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab == .body { bodyFocusToken += 1 }
         }
     }
 
@@ -777,7 +808,8 @@ private struct ResponseMessagePanel: View {
                         contentEncoding: contentEncoding
                     ),
                     emptyText: flow.kind == .tunnel ? "HTTPS 隧道未解密，没有响应正文" : "没有响应正文",
-                    filterText: $bodyFilter
+                    filterText: $bodyFilter,
+                    focusToken: bodyFocusToken
                 )
                 .padding(8)
             case .tree:
@@ -870,6 +902,7 @@ private struct InspectorBodyContentView: View {
     let cacheKey: String
     let emptyText: String
     @Binding var filterText: String
+    var focusToken: Int = 0
     @State private var presentation: PayloadPresentation?
     @State private var loadedKey: String?
 
@@ -879,7 +912,8 @@ private struct InspectorBodyContentView: View {
         contentEncoding: String?,
         cacheKey: String,
         emptyText: String,
-        filterText: Binding<String>
+        filterText: Binding<String>,
+        focusToken: Int = 0
     ) {
         self.rawBody = rawBody
         self.contentType = contentType
@@ -887,6 +921,7 @@ private struct InspectorBodyContentView: View {
         self.cacheKey = cacheKey
         self.emptyText = emptyText
         _filterText = filterText
+        self.focusToken = focusToken
         let cached = PayloadPresentationCache.shared.cached(for: cacheKey)
         _presentation = State(initialValue: cached)
         _loadedKey = State(initialValue: cached == nil ? nil : cacheKey)
@@ -895,7 +930,7 @@ private struct InspectorBodyContentView: View {
     var body: some View {
         Group {
             if rawBody.isEmpty {
-                InspectorTextView(text: "", placeholder: emptyText)
+                InspectorTextView(text: "", placeholder: emptyText, focusToken: focusToken)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let presentation, loadedKey == cacheKey {
                 loadedContent(presentation)
@@ -974,7 +1009,8 @@ private struct InspectorBodyContentView: View {
                     )
                     InspectorTextView(
                         text: plainText.text,
-                        placeholder: plainText.trimmedQuery.isEmpty ? emptyText : "没有匹配的内容"
+                        placeholder: plainText.trimmedQuery.isEmpty ? emptyText : "没有匹配的内容",
+                        focusToken: focusToken
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -987,7 +1023,8 @@ private struct InspectorBodyContentView: View {
                     isEditable: false,
                     searchText: $filterText,
                     defaultCollapsedLevel: 0,
-                    placeholder: emptyText
+                    placeholder: emptyText,
+                    focusToken: focusToken
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -1003,7 +1040,8 @@ private struct InspectorBodyContentView: View {
                 )
                 InspectorTextView(
                     text: plainText.text,
-                    placeholder: plainText.trimmedQuery.isEmpty ? emptyText : "没有匹配的字段"
+                    placeholder: plainText.trimmedQuery.isEmpty ? emptyText : "没有匹配的字段",
+                    focusToken: focusToken
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }

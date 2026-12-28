@@ -82,7 +82,9 @@ public enum MapLocalResponseResolver {
     }
 
     public static func looksLikeHTTPMessageText(_ text: String) -> Bool {
-        looksLikeHTTPMessage(Data(text.utf8))
+        // Fast prefix check avoids copying large JSON/body strings through Data(text.utf8).
+        guard text.hasPrefix("HTTP/") else { return false }
+        return looksLikeHTTPMessage(Data(text.utf8))
     }
 
     private static func resolveData(

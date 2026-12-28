@@ -304,6 +304,12 @@ struct MapLocalEditorView: View {
     @State private var responseSearchText =
         ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_BODY_FILTER"] ?? ""
     @State private var usesJSONEditor = false
+    @State private var autoFormatJSON = true
+    @State private var bodyLineCount = 0
+    @State private var bodyByteCount = 0
+    @State private var hasResponseContent = false
+    @State private var jsonValidationError: String?
+    @State private var validationTask: Task<Void, Never>?
     @State private var directoryPreviewText = ""
     @State private var previewIsHTTPMessage = false
     @State private var previewFileExists = false
@@ -323,9 +329,7 @@ struct MapLocalEditorView: View {
         draft.matchPattern.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var hasResponseText: Bool {
-        !responseText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
+    private var hasResponseText: Bool { hasResponseContent }
 
     private var canSave: Bool {
         guard !trimmedPattern.isEmpty else { return false }
@@ -360,9 +364,7 @@ struct MapLocalEditorView: View {
         .onChange(of: draft.targetType) { _, _ in handleTargetTypeChange() }
         .onChange(of: draft.path) { _, _ in handlePathChange() }
         .onChange(of: responseText) { _, newValue in
-            previewIsHTTPMessage = draft.targetType == .file
-                && MapLocalResponseResolver.looksLikeHTTPMessageText(newValue)
-            saveError = nil
+            handleResponseTextChange(newValue)
         }
     }
 
@@ -516,17 +518,20 @@ struct MapLocalEditorView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                 Spacer()
-                Text("\(lineCount) 行 · \(responseText.utf8.count) B")
+                Text("\(lineCount) 行 · \(bodyByteCount) B")
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.tertiary)
-                if usesJSONEditor {
-                    Button("格式化") {
-                        formatResponseJSON()
-                    }
+                Toggle("自动格式化", isOn: $autoFormatJSON)
+                    .toggleStyle(.checkbox)
                     .controlSize(.small)
-                    .disabled(responseText.isEmpty)
-                    .help("按标准缩进和 Key 排序重新格式化 JSON")
+                    .help("粘贴或加载 JSON 时自动格式化")
+                Button("格式化") {
+                    formatResponseJSON()
                 }
+                .controlSize(.small)
+                .disabled(responseText.isEmpty)
+                .help("按标准缩进和 Key 排序重新格式化 JSON（⌘⇧F）")
+                .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button {
                     pasteFromPasteboard()
                 } label: {
@@ -537,9 +542,25 @@ struct MapLocalEditorView: View {
                     responseText = ""
                     responseSearchText = ""
                     usesJSONEditor = false
+                    jsonValidationError = nil
                 }
                 .controlSize(.small)
                 .disabled(responseText.isEmpty)
+            }
+
+            if let error = jsonValidationError {
+                HStack(spacing: 6) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 10))
+                    Text("JSON 格式错误：\(error)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(Theme.red)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(Theme.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             }
 
             if usesJSONEditor {
@@ -646,15 +667,14 @@ struct MapLocalEditorView: View {
         if previewIsHTTPMessage {
             return "HTTP 消息格式"
         }
-        let trimmed = responseText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("{") || trimmed.hasPrefix("[") {
+        if usesJSONEditor {
             return "JSON 响应正文"
         }
         return "原始响应正文"
     }
 
     private var lineCount: Int {
-        responseText.isEmpty ? 0 : responseText.components(separatedBy: "\n").count
+        bodyLineCount
     }
 
     private var statusText: String {
@@ -706,13 +726,19 @@ struct MapLocalEditorView: View {
     }
 
     private func formatResponseJSON() {
-        guard let formatted = JSONCodeFormatter.prettyPrintedIfValid(responseText) else {
-            saveError = "当前内容不是合法的 JSON 对象或数组"
-            return
+        switch JSONCodeFormatter.validate(responseText) {
+        case .success(let formatted):
+            responseText = formatted
+            usesJSONEditor = true
+            jsonValidationError = nil
+            saveError = nil
+        case .failure(let error):
+            let message = draft.targetType == .file
+                ? "当前内容不是合法的 JSON：\(error)"
+                : "当前内容不是合法的 JSON 对象或数组"
+            saveError = message
+            jsonValidationError = error.description
         }
-        responseText = formatted
-        usesJSONEditor = true
-        saveError = nil
     }
 
     private func loadInitialContent() {
@@ -753,7 +779,7 @@ struct MapLocalEditorView: View {
         if trimmedPath.isEmpty {
             previewFileExists = false
             loadedFilePath = ""
-            previewIsHTTPMessage = MapLocalResponseResolver.looksLikeHTTPMessageText(responseText)
+            previewIsHTTPMessage = responseText.hasPrefix("HTTP/")
             return
         }
 
@@ -762,7 +788,7 @@ struct MapLocalEditorView: View {
         previewFileExists = exists
 
         guard exists else {
-            previewIsHTTPMessage = MapLocalResponseResolver.looksLikeHTTPMessageText(responseText)
+            previewIsHTTPMessage = responseText.hasPrefix("HTTP/")
             return
         }
 
@@ -780,18 +806,90 @@ struct MapLocalEditorView: View {
                 saveError = "读取文件失败：\(error.localizedDescription)"
             }
         } else {
-            previewIsHTTPMessage = MapLocalResponseResolver.looksLikeHTTPMessageText(responseText)
+            previewIsHTTPMessage = responseText.hasPrefix("HTTP/")
         }
     }
 
     private func applyLoadedResponseText(_ rawText: String) {
         previewIsHTTPMessage = MapLocalResponseResolver.looksLikeHTTPMessageText(rawText)
-        if let formatted = JSONCodeFormatter.prettyPrintedIfValid(rawText) {
-            responseText = formatted
+        let prefix = rawText.prefix(64)
+        let looksJSON = !previewIsHTTPMessage
+            && prefix.drop(while: { $0.isWhitespace }).first.map { $0 == "{" || $0 == "[" } == true
+        usesJSONEditor = looksJSON
+        if looksJSON, autoFormatJSON {
+            switch JSONCodeFormatter.validate(rawText) {
+            case .success(let formatted):
+                responseText = formatted
+                jsonValidationError = nil
+            case .failure(let error):
+                responseText = rawText
+                jsonValidationError = error.description
+            }
             usesJSONEditor = true
         } else {
             responseText = rawText
+            if !looksJSON { jsonValidationError = nil }
+        }
+    }
+
+    private func handleResponseTextChange(_ newValue: String) {
+        // Keep per-keystroke work O(1): line/byte counts are recomputed in the debounced
+        // validation pass instead of scanning a multi-megabyte body on every keystroke.
+        guard !newValue.isEmpty else {
+            hasResponseContent = false
+            bodyLineCount = 0
+            bodyByteCount = 0
+            previewIsHTTPMessage = false
             usesJSONEditor = false
+            jsonValidationError = nil
+            validationTask?.cancel()
+            return
+        }
+        let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        hasResponseContent = !trimmed.isEmpty
+        let prefix = newValue.prefix(64)
+        previewIsHTTPMessage = draft.targetType == .file && prefix.hasPrefix("HTTP/")
+        let looksJSON = !previewIsHTTPMessage && prefix.drop(while: { $0.isWhitespace }).first.map { $0 == "{" || $0 == "[" } == true
+        let wasUsingJSONEditor = usesJSONEditor
+        if looksJSON, !usesJSONEditor {
+            usesJSONEditor = true
+        }
+        if !looksJSON, !previewIsHTTPMessage {
+            usesJSONEditor = false
+            jsonValidationError = nil
+        }
+        saveError = nil
+        // Auto-format newly pasted / loaded JSON (not on every keystroke, which would
+        // move the caret and make editing laggy).
+        if looksJSON, autoFormatJSON, !wasUsingJSONEditor,
+           case .success(let formatted) = JSONCodeFormatter.validate(newValue),
+           formatted != newValue {
+            responseText = formatted
+            jsonValidationError = nil
+            return
+        }
+        scheduleValidation(for: newValue, looksJSON: looksJSON)
+    }
+
+    private func scheduleValidation(for text: String, looksJSON: Bool) {
+        validationTask?.cancel()
+        guard looksJSON else {
+            jsonValidationError = nil
+            return
+        }
+        validationTask = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 320_000_000)
+            guard !Task.isCancelled, responseText == text else { return }
+            bodyLineCount = text.isEmpty ? 0 : text.utf8.reduce(1) { count, byte in
+                count + (byte == 10 ? 1 : 0)
+            }
+            bodyByteCount = text.utf8.count
+            switch JSONCodeFormatter.validate(text) {
+            case .success:
+                jsonValidationError = nil
+            case .failure(let error):
+                jsonValidationError = error.description
+            }
         }
     }
 

@@ -40,10 +40,12 @@ struct JSONCodeTextView: NSViewRepresentable {
     var isEditable: Bool = false
     var onTextChange: ((String) -> Void)? = nil
     var onExpandAllFolds: (() -> Void)? = nil
+    var focusToken: Int = 0
 
     final class Coordinator {
         var lastRevision = Int.min
         var lastScrollToken = Int.min
+        var lastFocusToken = Int.min
         var visibleLineIDs: [Int] = []
         var visibleDepths: [Int] = []
         var collapsedIDs: Set<Int> = []
@@ -56,6 +58,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         var currentMatchRange: NSRange?
         var highlightCache: [Int: (signature: JSONCodeHighlightSignature, attributed: NSAttributedString)] = [:]
         var renderedLines: [JSONCodeRenderedLineIdentity] = []
+        var renderedLineSourceIDs: [Int] = []
         var renderedOffsets: [Int] = []
         var renderedLengths: [Int] = []
         var onToggleFold: (Int) -> Void = { _ in }
@@ -130,17 +133,37 @@ struct JSONCodeTextView: NSViewRepresentable {
         let structureChanged = coordinator.lastRevision != revision
         if structureChanged {
             coordinator.lastRevision = revision
-            rebuild(
-                scrollView: scrollView,
-                textView: textView,
-                ruler: ruler,
-                coordinator: coordinator
-            )
+            let onlyHighlightChange = coordinator.renderedLines.count == visibleLineIDs.count
+                && coordinator.renderedLineSourceIDs == visibleLineIDs
+                && coordinator.collapsedIDs == collapsedIDs
+            if onlyHighlightChange {
+                refreshHighlightsOnly(
+                    textView: textView,
+                    coordinator: coordinator
+                )
+            } else {
+                rebuild(
+                    scrollView: scrollView,
+                    textView: textView,
+                    ruler: ruler,
+                    coordinator: coordinator
+                )
+            }
         }
 
         if let scrollTarget, scrollTarget.token != coordinator.lastScrollToken {
             coordinator.lastScrollToken = scrollTarget.token
             scroll(to: scrollTarget.lineID, scrollView: scrollView, textView: textView)
+        }
+
+        if focusToken != coordinator.lastFocusToken {
+            coordinator.lastFocusToken = focusToken
+            if focusToken > 0 {
+                DispatchQueue.main.async { [weak textView] in
+                    guard let textView, let window = textView.window else { return }
+                    window.makeFirstResponder(textView)
+                }
+            }
         }
     }
 
@@ -307,6 +330,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         }
 
         coordinator.renderedLines = newLines
+        coordinator.renderedLineSourceIDs = visibleLineIDs
         coordinator.renderedOffsets = lineOffsets
         coordinator.renderedLengths = lineLengths
 
@@ -343,6 +367,69 @@ struct JSONCodeTextView: NSViewRepresentable {
         ruler.collapsedIDs = collapsedIDs
         ruler.foldableIDs = Set(foldEnds.keys)
         ruler.needsDisplay = true
+    }
+
+    /// Search and highlight refreshes keep the exact same rows: only attributes on the
+    /// affected lines are rewritten, avoiding O(n) descriptor/offset rebuilding.
+    private func refreshHighlightsOnly(
+        textView: JSONCodeAppKitTextView,
+        coordinator: Coordinator
+    ) {
+        guard let storage = textView.textStorage else { return }
+        let oldLines = coordinator.renderedLines
+        guard !oldLines.isEmpty, oldLines.count == coordinator.visibleLineIDs.count else { return }
+        var newLines = oldLines
+        let offsets = coordinator.renderedOffsets
+        storage.beginEditing()
+        for index in oldLines.indices {
+            let old = oldLines[index]
+            let sourceID = old.sourceID
+            let matches: [NSRange]
+            let current: NSRange?
+            if old.collapsed {
+                matches = JSONCodeSearch.ranges(of: coordinator.searchQuery, in: old.signature.text)
+                current = nil
+            } else {
+                matches = coordinator.matchesByLine[sourceID] ?? []
+                current = coordinator.currentMatchLine == sourceID ? coordinator.currentMatchRange : nil
+            }
+            let signature = JSONCodeHighlightSignature(
+                text: old.signature.text,
+                matches: matches,
+                currentMatch: current
+            )
+            guard signature != old.signature else { continue }
+            newLines[index] = JSONCodeRenderedLineIdentity(
+                sourceID: sourceID,
+                collapsed: old.collapsed,
+                signature: signature
+            )
+            let attributed = highlighted(
+                cacheKey: sourceID &* 2 + (old.collapsed ? 1 : 0),
+                text: signature.text,
+                matches: matches,
+                currentMatch: current,
+                cache: &coordinator.highlightCache
+            )
+            guard index < offsets.count, offsets[index] < storage.length else { continue }
+            let base = offsets[index]
+            attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, runRange, _ in
+                let location = base + runRange.location
+                guard location < storage.length else { return }
+                let length = min(runRange.length, storage.length - location)
+                if length > 0 {
+                    storage.setAttributes(attributes, range: NSRange(location: location, length: length))
+                }
+            }
+        }
+        storage.endEditing()
+        coordinator.renderedLines = newLines
+        textView.visibleLineIDs = coordinator.visibleLineIDs
+        textView.visibleDepths = coordinator.visibleDepths
+        textView.collapsedLineIDs = coordinator.collapsedIDs
+        textView.fullLines = coordinator.lines
+        textView.foldEnds = coordinator.foldEnds
+        textView.needsDisplay = true
     }
 
     private func applyAttributeRefresh(
@@ -558,8 +645,87 @@ final class JSONCodeAppKitTextView: NSTextView {
     var onExpandAllFolds: (() -> Void)?
     private var nativeEditPending = false
     private var hoverTrackingArea: NSTrackingArea?
+    private var isApplyingAutoPair = false
 
     override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        // Support Windows-style Ctrl+A in the body editor as an alias for Select All.
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "a" {
+            selectAll(nil)
+            return
+        }
+        if isEditable, !hasMarkedText(), !isApplyingAutoPair {
+            if event.keyCode == 51 { // delete (backspace)
+                let selection = selectedRange()
+                if let range = JSONAutoPairer.backspaceDeletionRange(
+                    in: string,
+                    selectedRange: selection
+                ) {
+                    setSelectedRange(range)
+                    deleteBackward(nil)
+                    return
+                }
+            }
+            if let characters = event.characters, characters.count == 1,
+               let action = JSONAutoPairer.action(
+                   forTyped: characters,
+                   in: string,
+                   selectedRange: selectedRange()
+               ) {
+                applyAutoPair(action)
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+
+    private func applyAutoPair(_ action: JSONAutoPairer.Action) {
+        switch action {
+        case .moveCaret(let location):
+            setSelectedRange(NSRange(location: location, length: 0))
+        case .insert(let replacement, let selectionAfter):
+            let selection = selectedRange()
+            isApplyingAutoPair = true
+            defer { isApplyingAutoPair = false }
+            insertText(replacement, replacementRange: selection)
+            if selectedRange() != selectionAfter {
+                setSelectedRange(selectionAfter)
+            }
+        }
+    }
+
+    /// Normalizes full-width / Chinese IME punctuation into ASCII so typing JSON never
+    /// produces characters that break parsing. Marked IME composition text is untouched.
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        if isEditable, !hasMarkedText(), !isApplyingAutoPair {
+            if let plain = string as? String {
+                let normalized = FullWidthPunctuationNormalizer.normalize(plain)
+                let targetRange = replacementRange.location == NSNotFound
+                    ? selectedRange()
+                    : replacementRange
+                if let action = JSONAutoPairer.action(
+                    forTyped: normalized,
+                    in: self.string,
+                    selectedRange: targetRange
+                ) {
+                    applyAutoPair(action)
+                    return
+                }
+                super.insertText(normalized, replacementRange: replacementRange)
+                return
+            }
+            if let attributed = string as? NSAttributedString {
+                let normalized = FullWidthPunctuationNormalizer.normalize(attributed.string)
+                if normalized != attributed.string {
+                    super.insertText(normalized, replacementRange: replacementRange)
+                    return
+                }
+            }
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
 
     override func shouldChangeText(in affectedCharRange: NSRange, replacementString: String?) -> Bool {
         if isEditableMode, !collapsedLineIDs.isEmpty {
@@ -576,6 +742,17 @@ final class JSONCodeAppKitTextView: NSTextView {
         guard isEditableMode else { return }
         // 输入法组合输入（marked text）期间先不同步，等上屏后再随正常输入同步。
         guard !hasMarkedText() else { return }
+        // Normalize full-width punctuation that arrived through IME commit paths that
+        // bypass insertText(_:replacementRange:).
+        if FullWidthPunctuationNormalizer.containsFullWidthPunctuation(string) {
+            let normalized = FullWidthPunctuationNormalizer.normalize(string)
+            if normalized != string {
+                let selection = selectedRange()
+                string = normalized
+                let length = (string as NSString).length
+                setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
+            }
+        }
         nativeEditPending = true
         onTextChange?(string)
     }

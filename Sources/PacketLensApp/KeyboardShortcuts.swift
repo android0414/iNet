@@ -36,7 +36,10 @@ enum TrafficListKeyMonitor {
                 return event
             }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-            if (window.firstResponder as? NSTextView)?.isEditable ?? false {
+            // Any focused text view (editable or read-only/selectable) should keep
+            // standard text shortcuts such as ⌘A/⌘C; only background clicks fall back
+            // to selecting or deleting captured flows.
+            if window.firstResponder is NSTextView {
                 return event
             }
             switch event.keyCode {

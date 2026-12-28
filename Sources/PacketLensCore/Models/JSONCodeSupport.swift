@@ -255,6 +255,26 @@ public enum JSONCodeSearch {
         return matches
     }
 
+    /// Streaming matcher used by large documents: appends matches as lines are scanned so
+    /// callers can publish incremental results while the scan continues.
+    public static func scan(query: String, lines: [String], onChunk: ([JSONCodeSearchMatch]) -> Void) {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        var buffer: [JSONCodeSearchMatch] = []
+        for (lineIndex, line) in lines.enumerated() {
+            for range in ranges(of: trimmed, in: line) {
+                buffer.append(JSONCodeSearchMatch(lineIndex: lineIndex, range: range))
+            }
+            if buffer.count >= 512 {
+                onChunk(buffer)
+                buffer.removeAll(keepingCapacity: true)
+            }
+        }
+        if !buffer.isEmpty {
+            onChunk(buffer)
+        }
+    }
+
     public static func nextIndex(current: Int, count: Int, offset: Int) -> Int? {
         guard count > 0 else { return nil }
         let safeCurrent = min(max(0, current), count - 1)
@@ -263,20 +283,278 @@ public enum JSONCodeSearch {
 }
 
 public enum JSONCodeFormatter {
-    public static func prettyPrintedIfValid(_ text: String) -> String? {
+    public struct ValidationError: Error, Equatable, Sendable, CustomStringConvertible {
+        public let message: String
+        public let line: Int?
+        public let column: Int?
+
+        public init(message: String, line: Int? = nil, column: Int? = nil) {
+            self.message = message
+            self.line = line
+            self.column = column
+        }
+
+        public var description: String {
+            if let line, let column {
+                return "第 \(line) 行第 \(column) 列：\(message)"
+            }
+            if let line {
+                return "第 \(line) 行：\(message)"
+            }
+            return message
+        }
+    }
+
+    /// Validates a JSON document and returns its pretty-printed form on success.
+    /// Errors carry a human-readable message plus 1-based line/column when available.
+    public static func validate(_ text: String) -> Result<String, ValidationError> {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("[") else { return nil }
-        guard let data = trimmed.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-              JSONSerialization.isValidJSONObject(object),
-              let pretty = try? JSONSerialization.data(
+        guard !trimmed.isEmpty else {
+            return .failure(ValidationError(message: "JSON 内容为空"))
+        }
+        guard trimmed.hasPrefix("{") || trimmed.hasPrefix("[") else {
+            return .failure(ValidationError(message: "JSON 必须以 { 或 [ 开头"))
+        }
+        guard let data = trimmed.data(using: .utf8) else {
+            return .failure(ValidationError(message: "无法以 UTF-8 编码读取 JSON"))
+        }
+        do {
+            let object = try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
+            guard JSONSerialization.isValidJSONObject(object) else {
+                return .failure(ValidationError(message: "JSON 顶层必须是对象或数组"))
+            }
+            let pretty = try JSONSerialization.data(
                 withJSONObject: object,
                 options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-              ),
-              let result = String(data: pretty, encoding: .utf8) else {
+            )
+            guard let result = String(data: pretty, encoding: .utf8) else {
+                return .failure(ValidationError(message: "格式化结果不是合法 UTF-8"))
+            }
+            return .success(result)
+        } catch {
+            return .failure(Self.validationError(from: error, source: trimmed))
+        }
+    }
+
+    public static func validationError(for text: String) -> ValidationError? {
+        switch validate(text) {
+        case .success:
+            return nil
+        case .failure(let error):
+            return error
+        }
+    }
+
+    private static func validationError(from error: Error, source: String) -> ValidationError {
+        let nsError = error as NSError
+        let debug = (nsError.userInfo["NSDebugDescription"] as? String) ?? nsError.localizedDescription
+        let message = Self.cleanedMessage(debug)
+        if let parsed = Self.parseLocation(from: debug) {
+            return ValidationError(message: message, line: parsed.line, column: parsed.column)
+        }
+        if let index = nsError.userInfo["NSJSONSerializationErrorIndex"] as? Int {
+            let location = Self.lineAndColumn(in: source, utf16Offset: index)
+            return ValidationError(message: message, line: location.line, column: location.column)
+        }
+        return ValidationError(message: message)
+    }
+
+    private static func cleanedMessage(_ debug: String) -> String {
+        var text = debug
+        if let range = text.range(of: " around line ") {
+            text = String(text[..<range.lowerBound])
+        }
+        if let range = text.range(of: " Unexpected") {
+            text = String(text[..<range.lowerBound])
+        }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.hasSuffix(".") { text.removeLast() }
+        return text.isEmpty ? "JSON 格式错误" : text
+    }
+
+    private static func parseLocation(from debug: String) -> (line: Int, column: Int)? {
+        guard let lineRange = debug.range(of: "line "),
+              let columnRange = debug.range(of: "column ") else {
             return nil
         }
+        let lineDigits = debug[lineRange.upperBound...].prefix { $0.isNumber }
+        let columnDigits = debug[columnRange.upperBound...].prefix { $0.isNumber }
+        guard let line = Int(lineDigits), let column = Int(columnDigits) else { return nil }
+        return (line, column)
+    }
+
+    private static func lineAndColumn(in source: String, utf16Offset offset: Int) -> (line: Int, column: Int) {
+        let ns = source as NSString
+        let clamped = min(max(0, offset), ns.length)
+        var line = 1
+        var column = 1
+        var index = 0
+        while index < clamped {
+            if ns.character(at: index) == 10 {
+                line += 1
+                column = 1
+            } else {
+                column += 1
+            }
+            index += 1
+        }
+        return (line, column)
+    }
+
+    public static func prettyPrintedIfValid(_ text: String) -> String? {
+        try? validate(text).get()
+    }
+}
+
+/// Normalizes full-width / Chinese IME punctuation into ASCII symbols so code editors
+/// keep producing valid JSON, headers, query strings and shell commands.
+public enum FullWidthPunctuationNormalizer {
+    private static let mapping: [Character: Character] = [
+        "｛": "{", "｝": "}", "［": "[", "］": "]", "（": "(", "）": ")",
+        "【": "[", "】": "]", "〈": "<", "〉": ">", "《": "<", "》": ">",
+        "“": "\"", "”": "\"", "‘": "'", "’": "'", "「": "\"", "」": "\"",
+        "：": ":", "，": ",", "。": ".", "．": ".", "；": ";", "、": ",",
+        "！": "!", "？": "?", "～": "~", "＼": "\\", "｜": "|", "／": "/",
+        "＜": "<", "＞": ">", "＋": "+", "－": "-", "＝": "=", "＿": "_",
+        "＠": "@", "＃": "#", "＄": "$", "％": "%", "＆": "&", "＊": "*",
+        "＾": "^", "｀": "`", "　": " "
+    ]
+
+    public static func normalize(_ text: String) -> String {
+        guard text.unicodeScalars.contains(where: { mapping[Character($0)] != nil }) else {
+            return text
+        }
+        var result = ""
+        result.reserveCapacity(text.count)
+        for character in text {
+            result.append(mapping[character] ?? character)
+        }
         return result
+    }
+
+    public static func containsFullWidthPunctuation(_ text: String) -> Bool {
+        text.unicodeScalars.contains { mapping[Character($0)] != nil }
+    }
+}
+
+/// Auto-pairing rules for JSON editing: typing `{`, `[` or a quote inserts the matching
+/// closer and keeps the caret inside. Typing a closer that is already ahead moves the
+/// caret past it instead of duplicating it, and backspace removes empty pairs together.
+public enum JSONAutoPairer {
+    public enum Action: Equatable, Sendable {
+        case insert(replacement: String, selectionAfter: NSRange)
+        case moveCaret(Int)
+    }
+
+    private static let pairs: [Character: Character] = [
+        "{": "}",
+        "[": "]",
+        "\"": "\""
+    ]
+    private static let closers: Set<Character> = ["}", "]", "\""]
+
+    public static func action(
+        forTyped typed: String,
+        in document: String,
+        selectedRange: NSRange
+    ) -> Action? {
+        guard typed.count == 1, let character = typed.first else { return nil }
+        let ns = document as NSString
+        let length = ns.length
+        let location = min(max(0, selectedRange.location), length)
+        let selectionLength = min(max(0, selectedRange.length), length - location)
+        let range = NSRange(location: location, length: selectionLength)
+
+        if selectionLength > 0 {
+            guard let closer = pairs[character] else { return nil }
+            if character == "\"", isInsideString(ns, at: location) {
+                return nil
+            }
+            let selected = ns.substring(with: range)
+            let replacement = String(character) + selected + String(closer)
+            return .insert(
+                replacement: replacement,
+                selectionAfter: NSRange(location: location + 1, length: selectionLength)
+            )
+        }
+
+        // Closing characters: jump over a matching closer that is already directly ahead.
+        if closers.contains(character), location < length, ns.character(at: location) == utf16(character) {
+            return .moveCaret(location + 1)
+        }
+
+        switch character {
+        case "{", "[":
+            guard let closer = pairs[character] else { return nil }
+            return .insert(
+                replacement: String(character) + String(closer),
+                selectionAfter: NSRange(location: location + 1, length: 0)
+            )
+        case "\"":
+            if isInsideString(ns, at: location) {
+                return nil
+            }
+            return .insert(
+                replacement: "\"\"",
+                selectionAfter: NSRange(location: location + 1, length: 0)
+            )
+        default:
+            return nil
+        }
+    }
+
+    /// Returns the range covering an empty `{}` / `[]` / `""` pair around the caret so
+    /// a single backspace removes both characters.
+    public static func backspaceDeletionRange(in document: String, selectedRange: NSRange) -> NSRange? {
+        guard selectedRange.length == 0, selectedRange.location > 0 else { return nil }
+        let ns = document as NSString
+        let location = selectedRange.location
+        guard location < ns.length else { return nil }
+        let previous = ns.character(at: location - 1)
+        let next = ns.character(at: location)
+        let matches: Bool
+        switch (previous, next) {
+        case (123, 125), (91, 93): // { } and [ ]
+            matches = true
+        case (34, 34): // " "
+            // Only treat as an empty string when the previous quote opens the string.
+            matches = !isInsideString(ns, at: location - 1)
+        default:
+            matches = false
+        }
+        guard matches else { return nil }
+        return NSRange(location: location - 1, length: 2)
+    }
+
+    private static func isInsideString(_ ns: NSString, at location: Int) -> Bool {
+        let bounded = min(max(0, location), ns.length)
+        var lineStart = bounded
+        while lineStart > 0, ns.character(at: lineStart - 1) != 10 {
+            lineStart -= 1
+        }
+        var inString = false
+        var escaped = false
+        var index = lineStart
+        while index < bounded {
+            let code = ns.character(at: index)
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if code == 92 { // backslash
+                    escaped = true
+                } else if code == 34 { // quote
+                    inString = false
+                }
+            } else if code == 34 {
+                inString = true
+            }
+            index += 1
+        }
+        return inString
+    }
+
+    private static func utf16(_ character: Character) -> unichar {
+        character.utf16.first ?? 0
     }
 }
 
