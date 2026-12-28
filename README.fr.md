@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.55-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-138%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · **Français**
 
@@ -84,7 +84,7 @@ Les 36 captures d'écran se trouvent dans [`docs/design/`](docs/design/).
 - **Sélection automatique du flux le plus récent**：suit le plus récent jusqu'à un choix manuel, se verrouille à la sélection, reprend après effacement, filtrage ou suppression
 - **Sélection multiple et actions groupées**：`⌘` clic, `Shift` plage, `⌘A` tout, `⌘⌫` supprimer, `Esc` quitter ; clic droit pour exporter ou supprimer
 - Résumé de sélection：badges méthode/statut/schéma, hôte:port, URL, actions rapides, puces durée/taille/client/IP et grille de champs
-- Inspecteur Request：`Header` / `Query` / `Body` / `Form` / `Raw` / `TreeView` / `Summary` / `Comment`
+- Inspecteur Request：`Header` / `Query` / `Body` / `Form` / `Raw` / `Summary` / `Comment`
 - Inspecteur Response affiche **Body** par défaut, bascule `Header` / `Raw` / `TreeView` / `Summary`
 - Corps de formulaires et multipart affichés au format boundary standard ; TreeView passe en table clé-valeur pour les formulaires
 - **Vue JSON**：numéros de ligne, coloration syntaxique, tout déplié par défaut, pliage, rendu incrémental, sélection libre multi-lignes avec `⌘C`, recherche champ/valeur avec saut et barre JSONPath en direct
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Télécharger le DMG (recommandé)
 
-1. Téléchargez `iNet-0.3.55.dmg` depuis [`releases/0.3.55/`](releases/0.3.55/) (ou utilisez le même installateur à la racine du dépôt)
+1. Téléchargez `iNet-0.3.56.dmg` depuis [`releases/0.3.56/`](releases/0.3.56/) (ou utilisez le même installateur à la racine du dépôt)
 2. Ouvrez-le et glissez **iNet.app** dans **Applications**
 3. Si Gatekeeper bloque le premier lancement : **Réglages Système → Confidentialité et sécurité → Ouvrir quand même**
 
@@ -160,7 +160,7 @@ git clone https://github.com/android0414/iNet.git
 cd iNet
 
 make build          # build debug
-make test           # exécute tous les tests (138)
+make test           # exécute tous les tests (142)
 make app            # génère dist/iNet.app
 make dmg            # génère dist/iNet-<version>.dmg
 ```
@@ -206,7 +206,7 @@ make dmg            # génère dist/iNet-<version>.dmg
 | Réseau | Sockets POSIX, SecureTransport, parseur HTTP/1.1 maison |
 | Concurrence | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Serveur Streamable HTTP + JSON-RPC 2.0 maison (sans dépendance tierce) |
-| Tests | Swift Testing (138 tests / 23 suites) |
+| Tests | Swift Testing (142 tests / 23 suites) |
 
 Structure du dépôt :
 
@@ -239,7 +239,7 @@ docs/                            # Documentation et captures
 Les Issues et PR sont les bienvenues !
 
 1. Forkez le dépôt et créez une branche de fonctionnalité
-2. Lancez `make test` avant de soumettre (les 138 tests doivent passer)
+2. Lancez `make test` avant de soumettre (les 142 tests doivent passer)
 3. En cas de modification d'interface, lancez `./scripts/generate-design-shots.sh`
 4. Ouvrez une PR en décrivant la motivation et la vérification
 

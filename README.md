@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.55-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-138%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 **中文** · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -84,7 +84,7 @@ iNet 是一款面向 macOS 开发者的**本地网络调试代理**。你可以�
 - **自动选中最新请求**：未手动选中时跟随最新，手动点选锁定，清空/筛选/删除后恢复跟随
 - **多选与批量操作**：`⌘` 点击、`Shift` 连选、`⌘A` 全选、`⌘⌫` 删除、`Esc` 退出；右键导出/删除
 - 选中请求摘要：方法/状态/协议徽标、主机端口、URL、快捷操作、耗时/大小/客户端/IP 标签与字段网格
-- Request 检查器：`Header` / `Query` / `Body` / `Form` / `Raw` / `TreeView` / `Summary` / `Comment`
+- Request 检查器：`Header` / `Query` / `Body` / `Form` / `Raw` / `Summary` / `Comment`
 - Response 检查器默认显示 **Body**，可切换 `Header` / `Raw` / `TreeView` / `Summary`
 - 表单与 multipart 正文按标准分界线格式展示；TreeView 对表单类型改为键值表
 - **JSON 代码视图**：行号、语法高亮、默认全展开、可折叠、增量渲染、跨行自由选择与 `⌘C` 复制、字段/值搜索与跳转、底部实时 JSONPath 悬停栏
@@ -147,11 +147,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### 下载 DMG（推荐）
 
-1. 从 [`releases/0.3.55/`](releases/0.3.55/) 下载 `iNet-0.3.55.dmg`（或使用仓库根目录的同一安装包）
+1. 从 [`releases/0.3.56/`](releases/0.3.56/) 下载 `iNet-0.3.56.dmg`（或使用仓库根目录的同一安装包）
 2. 双击打开，把 **iNet.app** 拖入 **Applications**
 3. 首次运行若被 Gatekeeper 拦截：**系统设置 → 隐私与安全性 → 仍要打开**
 
-> 历史版本安装包按版本号归档在 [`releases/`](releases/) 目录，例如 `releases/0.3.55/iNet-0.3.55.dmg`。
+> 历史版本安装包按版本号归档在 [`releases/`](releases/) 目录，例如 `releases/0.3.56/iNet-0.3.56.dmg`。
 
 ### 从源码构建
 
@@ -162,7 +162,7 @@ git clone https://github.com/<your-org>/iNet.git
 cd iNet
 
 make build          # 调试构建
-make test           # 运行全部测试（138 项）
+make test           # 运行全部测试（142 项）
 make app            # 生成 dist/iNet.app
 make dmg            # 生成 dist/iNet-<版本>.dmg
 ```
@@ -206,7 +206,7 @@ make dmg            # 生成 dist/iNet-<版本>.dmg
 | 网络 | POSIX Socket、SecureTransport、原生 HTTP/1.1 解析 |
 | 并发 | GCD、Swift Concurrency、Combine、Actor |
 | MCP | 自研 Streamable HTTP + JSON-RPC 2.0 服务端（无第三方依赖） |
-| 测试 | Swift Testing（138 项 / 23 个套件） |
+| 测试 | Swift Testing（142 项 / 23 个套件） |
 
 仓库结构：
 
@@ -239,7 +239,7 @@ docs/                            # 文档与设计图
 欢迎 Issue 与 PR！
 
 1. Fork 本仓库并创建功能分支
-2. 提交前运行 `make test`（138 项测试需全部通过）
+2. 提交前运行 `make test`（142 项测试需全部通过）
 3. 如修改界面，请运行 `./scripts/generate-design-shots.sh` 更新设计图
 4. 提交 PR 并描述改动动机与验证方式
 

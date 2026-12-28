@@ -553,8 +553,127 @@ public enum JSONAutoPairer {
         return inString
     }
 
+    public static func isInsideString(in document: String, utf16Location: Int) -> Bool {
+        isInsideString(document as NSString, at: utf16Location)
+    }
+
     private static func utf16(_ character: Character) -> unichar {
         character.utf16.first ?? 0
+    }
+}
+
+/// Computes indentation when pressing Return in a JSON editor: a new line aligns
+/// with child elements after an opening brace/bracket, keeps the current indentation
+/// otherwise, and splits `{|}` into an indented block with the closing bracket on its
+/// own line at the parent indentation.
+public enum JSONAutoIndenter {
+    public static let indentUnit = "  "
+
+    public struct Result: Equatable, Sendable {
+        public let replacement: String
+        public let selectionOffsetInReplacement: Int
+    }
+
+    public static func newline(in document: String, selectedRange: NSRange) -> Result? {
+        let ns = document as NSString
+        let length = ns.length
+        let location = min(max(0, selectedRange.location), length)
+        let selectionLength = min(max(0, selectedRange.length), length - location)
+
+        var lineStart = location
+        while lineStart > 0, ns.character(at: lineStart - 1) != 10 {
+            lineStart -= 1
+        }
+        var indentEnd = lineStart
+        while indentEnd < location {
+            let code = ns.character(at: indentEnd)
+            if code == 32 || code == 9 {
+                indentEnd += 1
+            } else {
+                break
+            }
+        }
+        let baseIndent = ns.substring(with: NSRange(location: lineStart, length: indentEnd - lineStart))
+
+        var beforeEnd = location
+        while beforeEnd > indentEnd {
+            let code = ns.character(at: beforeEnd - 1)
+            if code == 32 || code == 9 {
+                beforeEnd -= 1
+            } else {
+                break
+            }
+        }
+        let before = ns.substring(with: NSRange(location: indentEnd, length: beforeEnd - indentEnd))
+
+        var next = location + selectionLength
+        while next < length {
+            let code = ns.character(at: next)
+            if code == 32 || code == 9 {
+                next += 1
+            } else {
+                break
+            }
+        }
+        var nextCharacter: Character?
+        if next < length {
+            let code = ns.character(at: next)
+            if code != 10, let scalar = UnicodeScalar(code) {
+                nextCharacter = Character(scalar)
+            }
+        }
+
+        let insideString = isInsideString(ns, at: location)
+        let opensBlock = !insideString && (before.hasSuffix("{") || before.hasSuffix("["))
+        let deeperIndent = baseIndent + indentUnit
+
+        if opensBlock, nextCharacter == "}" || nextCharacter == "]" {
+            let replacement = "\n" + deeperIndent + "\n" + baseIndent
+            return Result(
+                replacement: replacement,
+                selectionOffsetInReplacement: 1 + deeperIndent.utf16.count
+            )
+        }
+        if opensBlock {
+            let replacement = "\n" + deeperIndent
+            return Result(
+                replacement: replacement,
+                selectionOffsetInReplacement: replacement.utf16.count
+            )
+        }
+        // A line that starts with a closing brace keeps the parent indentation.
+        let replacement = "\n" + baseIndent
+        return Result(
+            replacement: replacement,
+            selectionOffsetInReplacement: replacement.utf16.count
+        )
+    }
+
+    private static func isInsideString(_ ns: NSString, at location: Int) -> Bool {
+        let bounded = min(max(0, location), ns.length)
+        var lineStart = bounded
+        while lineStart > 0, ns.character(at: lineStart - 1) != 10 {
+            lineStart -= 1
+        }
+        var inString = false
+        var escaped = false
+        var index = lineStart
+        while index < bounded {
+            let code = ns.character(at: index)
+            if inString {
+                if escaped {
+                    escaped = false
+                } else if code == 92 {
+                    escaped = true
+                } else if code == 34 {
+                    inString = false
+                }
+            } else if code == 34 {
+                inString = true
+            }
+            index += 1
+        }
+        return inString
     }
 }
 

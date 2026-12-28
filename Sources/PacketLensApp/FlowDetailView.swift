@@ -31,7 +31,6 @@ private enum RequestPanelTab: String, CaseIterable, Identifiable {
     case body
     case form
     case raw
-    case tree
     case summary
     case comment
 
@@ -44,7 +43,6 @@ private enum RequestPanelTab: String, CaseIterable, Identifiable {
         case .body: "Body"
         case .form: "Form"
         case .raw: "Raw"
-        case .tree: "TreeView"
         case .summary: "Summary"
         case .comment: "Comment"
         }
@@ -52,7 +50,7 @@ private enum RequestPanelTab: String, CaseIterable, Identifiable {
 
     /// 逻辑分组：基础信息 / 原始内容 / 汇总与备注。
     static var primary: [RequestPanelTab] { [.header, .query, .body, .form, .raw] }
-    static var secondary: [RequestPanelTab] { [.tree, .summary, .comment] }
+    static var secondary: [RequestPanelTab] { [.summary, .comment] }
 }
 
 private enum ResponsePanelTab: String, CaseIterable, Identifiable {
@@ -166,7 +164,6 @@ private struct FlowInspectorView: View {
         case "header": return .header
         case "query": return .query
         case "body": return .body
-        case "tree": return .tree
         case "raw": return .raw
         case "summary": return .summary
         case "form": return .form
@@ -600,25 +597,6 @@ private struct RequestMessagePanel: View {
                     .padding(8)
                 }
             }
-        case .tree:
-            let body = flow.request.body
-            let contentType = flow.request.headers.firstValue(named: "Content-Type")
-            let contentEncoding = flow.request.headers.firstValue(named: "Content-Encoding")
-            InspectorTreeView(
-                rawBody: body,
-                contentType: contentType,
-                contentEncoding: contentEncoding,
-                cacheKey: PayloadPresentationCache.key(
-                    flowID: flow.id,
-                    side: "request",
-                    rawBody: body,
-                    contentType: contentType,
-                    contentEncoding: contentEncoding
-                ),
-                emptyText: flow.kind == .tunnel ? "CONNECT 请求没有正文" : "没有请求正文",
-                filterText: $bodyFilter
-            )
-            .padding(8)
         case .raw:
             let body = flow.request.body
             let contentType = flow.request.headers.firstValue(named: "Content-Type")

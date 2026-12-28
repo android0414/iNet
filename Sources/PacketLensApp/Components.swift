@@ -447,15 +447,22 @@ private struct MonospacedTextEditor: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSTextView.scrollableTextView()
+        let scrollView = NSScrollView()
+        let textView = InspectorSelectableTextView(frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        textView.isVerticallyResizable = true
+        textView.isHorizontallyResizable = true
+        textView.autoresizingMask = [.width]
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = false
+        scrollView.documentView = textView
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = true
         scrollView.autohidesScrollers = true
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
-        if let textView = scrollView.documentView as? InspectorSelectableTextView {
-            configure(textView)
-        }
+        configure(textView)
         return scrollView
     }
 
@@ -467,6 +474,7 @@ private struct MonospacedTextEditor: NSViewRepresentable {
                 DispatchQueue.main.async { [weak textView] in
                     guard let textView, let window = textView.window else { return }
                     window.makeFirstResponder(textView)
+                    textView.updateInsertionPointStateAndRestartTimer(true)
                 }
             }
         }
@@ -484,6 +492,7 @@ private struct MonospacedTextEditor: NSViewRepresentable {
         textView.drawsBackground = false
         textView.font = .monospacedSystemFont(ofSize: 10.8, weight: .regular)
         textView.textColor = .labelColor
+        textView.insertionPointColor = NSColor(Theme.textPrimary)
         textView.textContainerInset = NSSize(width: 10, height: 10)
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = true
@@ -504,6 +513,29 @@ private struct MonospacedTextEditor: NSViewRepresentable {
 /// Read-only selectable NSTextView for inspector bodies; supports Ctrl+A as Select All
 /// in addition to the standard ⌘A shortcut.
 final class InspectorSelectableTextView: NSTextView {
+    /// Read-only text views suppress the insertion caret by default; show it while
+    /// focused so clicking Body makes the caret position visible for selection/copying.
+    override var shouldDrawInsertionPoint: Bool {
+        window?.firstResponder === self || super.shouldDrawInsertionPoint
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let result = super.becomeFirstResponder()
+        if result {
+            updateInsertionPointStateAndRestartTimer(true)
+            needsDisplay = true
+        }
+        return result
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let result = super.resignFirstResponder()
+        if result {
+            needsDisplay = true
+        }
+        return result
+    }
+
     override func keyDown(with event: NSEvent) {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "a" {

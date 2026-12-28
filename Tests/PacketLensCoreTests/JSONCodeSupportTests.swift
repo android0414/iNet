@@ -409,4 +409,48 @@ struct JSONValidationTests {
         #expect(JSONAutoPairer.action(forTyped: "{", in: "\"abc", selectedRange: NSRange(location: 4, length: 0))
             == .insert(replacement: "{}", selectionAfter: NSRange(location: 5, length: 0)))
     }
+
+    @Test func autoIndentAlignsChildrenAfterOpenBraceAndBracket() {
+        let object = "{\n  \"config\": {"
+        let objectRange = NSRange(location: (object as NSString).length, length: 0)
+        let objectResult = JSONAutoIndenter.newline(in: object, selectedRange: objectRange)
+        #expect(objectResult?.replacement == "\n    ")
+        #expect(objectResult?.selectionOffsetInReplacement == 5)
+
+        let array = "{\n  \"items\": ["
+        let arrayRange = NSRange(location: (array as NSString).length, length: 0)
+        let arrayResult = JSONAutoIndenter.newline(in: array, selectedRange: arrayRange)
+        #expect(arrayResult?.replacement == "\n    ")
+    }
+
+    @Test func autoIndentSplitsEmptyContainerIntoBlock() {
+        let document = "{\n  \"config\": {}"
+        let location = (document as NSString).range(of: "{}").location + 1
+        let result = JSONAutoIndenter.newline(
+            in: document,
+            selectedRange: NSRange(location: location, length: 0)
+        )
+        #expect(result?.replacement == "\n    \n  ")
+        #expect(result?.selectionOffsetInReplacement == 5)
+    }
+
+    @Test func autoIndentKeepsLineIndentWhenNotOpeningBlock() {
+        let document = "{\n  \"items\": [\n    \"a\""
+        let location = (document as NSString).length
+        let result = JSONAutoIndenter.newline(
+            in: document,
+            selectedRange: NSRange(location: location, length: 0)
+        )
+        #expect(result?.replacement == "\n    ")
+    }
+
+    @Test func returnKeyDoesNotIncreaseIndentInsideString() {
+        let document = "{\n  \"text\": \"hello"
+        let location = (document as NSString).length
+        let result = JSONAutoIndenter.newline(
+            in: document,
+            selectedRange: NSRange(location: location, length: 0)
+        )
+        #expect(result?.replacement == "\n  ")
+    }
 }

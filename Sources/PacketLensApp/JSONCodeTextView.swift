@@ -46,6 +46,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         var lastRevision = Int.min
         var lastScrollToken = Int.min
         var lastFocusToken = Int.min
+        var lastRenderedText: String?
         var visibleLineIDs: [Int] = []
         var visibleDepths: [Int] = []
         var collapsedIDs: Set<Int> = []
@@ -121,6 +122,11 @@ struct JSONCodeTextView: NSViewRepresentable {
         textView.isEditable = isEditable
         textView.onTextChange = onTextChange
         textView.onExpandAllFolds = onExpandAllFolds
+        let documentText = lines.joined(separator: "\n")
+        let contentChanged = coordinator.lastRenderedText != documentText
+        if contentChanged {
+            coordinator.lastRenderedText = documentText
+        }
         if isEditable {
             textView.typingAttributes = [
                 .font: JSONCodeLayout.codeFont,
@@ -133,7 +139,9 @@ struct JSONCodeTextView: NSViewRepresentable {
         let structureChanged = coordinator.lastRevision != revision
         if structureChanged {
             coordinator.lastRevision = revision
-            let onlyHighlightChange = coordinator.renderedLines.count == visibleLineIDs.count
+            let rowTextsUnchanged = !contentChanged
+            let onlyHighlightChange = rowTextsUnchanged
+                && coordinator.renderedLines.count == visibleLineIDs.count
                 && coordinator.renderedLineSourceIDs == visibleLineIDs
                 && coordinator.collapsedIDs == collapsedIDs
             if onlyHighlightChange {
@@ -146,7 +154,8 @@ struct JSONCodeTextView: NSViewRepresentable {
                     scrollView: scrollView,
                     textView: textView,
                     ruler: ruler,
-                    coordinator: coordinator
+                    coordinator: coordinator,
+                    contentChanged: contentChanged
                 )
             }
         }
@@ -220,7 +229,8 @@ struct JSONCodeTextView: NSViewRepresentable {
         scrollView: NSScrollView,
         textView: JSONCodeAppKitTextView,
         ruler: JSONCodeGutterRulerView,
-        coordinator: Coordinator
+        coordinator: Coordinator,
+        contentChanged: Bool
     ) {
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: JSONCodeLayout.codeFont,
@@ -279,7 +289,12 @@ struct JSONCodeTextView: NSViewRepresentable {
 
         let previousSelection = textView.selectedRange()
         let previousOrigin = scrollView.contentView.bounds.origin
-        let nativeEdit = textView.consumeNativeTextEdit()
+        // Only preserve the native NSTextView buffer when the user is editing and the
+        // text stored in the view matches the exact text we are about to render.
+        // A programmatic replacement (Format JSON, load file, clear) must rewrite text.
+        let nativePending = textView.consumeNativeTextEdit()
+        let expectedText = lines.joined(separator: "\n")
+        let nativeEdit = nativePending && !contentChanged && textView.string == expectedText
 
         if let storage = textView.textStorage {
             if nativeEdit {
@@ -327,6 +342,9 @@ struct JSONCodeTextView: NSViewRepresentable {
                     highlightCache: &coordinator.highlightCache
                 )
             }
+        } else if textView.string != expectedText {
+            // Fallback when text storage is unavailable.
+            textView.string = expectedText
         }
 
         coordinator.renderedLines = newLines
@@ -649,12 +667,49 @@ final class JSONCodeAppKitTextView: NSTextView {
 
     override var acceptsFirstResponder: Bool { true }
 
+    /// Show the caret in read-only JSON bodies when focused so users can see where
+    /// selection starts (⌘A / drag / arrow keys).
+    override var shouldDrawInsertionPoint: Bool {
+        window?.firstResponder === self || super.shouldDrawInsertionPoint
+    }
+
+    override func becomeFirstResponder() -> Bool {
+        let result = super.becomeFirstResponder()
+        if result {
+            updateInsertionPointStateAndRestartTimer(true)
+            needsDisplay = true
+        }
+        return result
+    }
+
+    override func resignFirstResponder() -> Bool {
+        let result = super.resignFirstResponder()
+        if result {
+            needsDisplay = true
+        }
+        return result
+    }
+
     override func keyDown(with event: NSEvent) {
         // Support Windows-style Ctrl+A in the body editor as an alias for Select All.
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if flags == .control, event.charactersIgnoringModifiers?.lowercased() == "a" {
             selectAll(nil)
             return
+        }
+        if event.keyCode == 36 || event.keyCode == 76 { // Return / numeric keypad Enter
+            if isEditable, !hasMarkedText(), !isApplyingAutoPair,
+               !flags.contains(.shift), !flags.contains(.option), !flags.contains(.command), !flags.contains(.control) {
+                if let result = JSONAutoIndenter.newline(in: string, selectedRange: selectedRange()) {
+                    let selection = selectedRange()
+                    isApplyingAutoPair = true
+                    defer { isApplyingAutoPair = false }
+                    insertText(result.replacement, replacementRange: selection)
+                    let newLocation = min(selection.location + result.selectionOffsetInReplacement, (string as NSString).length)
+                    setSelectedRange(NSRange(location: newLocation, length: 0))
+                    return
+                }
+            }
         }
         if isEditable, !hasMarkedText(), !isApplyingAutoPair {
             if event.keyCode == 51 { // delete (backspace)

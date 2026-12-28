@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.55-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-138%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · **日本語** · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -84,7 +84,7 @@ iNet は macOS 開発者向けの**ローカルネットワークデバッグプ
 - **最新フローの自動選択**：手動選択するまで最新を追従、選択でロック、クリア/フィルタ/削除で追従に復帰
 - **複数選択と一括操作**：`⌘` クリック、`Shift` 連続選択、`⌘A` 全選択、`⌘⌫` 削除、`Esc` 解除、右クリックでエクスポート/削除
 - 選択サマリー：メソッド/ステータス/スキームバッジ、ホスト:ポート、URL、クイック操作、時間/サイズ/クライアント/IP チップと項目グリッド
-- Request インスペクター：`Header` / `Query` / `Body` / `Form` / `Raw` / `TreeView` / `Summary` / `Comment`
+- Request インスペクター：`Header` / `Query` / `Body` / `Form` / `Raw` / `Summary` / `Comment`
 - Response インスペクターは既定で **Body**、`Header` / `Raw` / `TreeView` / `Summary` に切替可能
 - フォームと multipart は標準のバウンダリ形式で表示。TreeView はフォーム型をキー・バリューテーブル表示に切替
 - **JSON コードビュー**：行番号、構文ハイライト、既定で全展開、折りたたみ、增量描画、複数行自由選択と `⌘C` コピー、フィールド/値検索とジャンプ、下部のリアルタイム JSONPath バー
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG をダウンロード（推奨）
 
-1. [`releases/0.3.55/`](releases/0.3.55/) から `iNet-0.3.55.dmg` をダウンロード（リポジトリ直下の同一インストーラーも利用可能）
+1. [`releases/0.3.56/`](releases/0.3.56/) から `iNet-0.3.56.dmg` をダウンロード（リポジトリ直下の同一インストーラーも利用可能）
 2. 開いて **iNet.app** を **Applications** にドラッグ
 3. 初回起動が Gatekeeper にブロックされた場合：**システム設定 → プライバシーとセキュリティ → このまま開く**
 
@@ -160,7 +160,7 @@ git clone https://github.com/android0414/iNet.git
 cd iNet
 
 make build          # デバッグビルド
-make test           # 全テスト実行（138 件）
+make test           # 全テスト実行（142 件）
 make app            # dist/iNet.app を生成
 make dmg            # dist/iNet-<version>.dmg を生成
 ```
@@ -206,7 +206,7 @@ make dmg            # dist/iNet-<version>.dmg を生成
 | ネットワーク | POSIX ソケット、SecureTransport、自作 HTTP/1.1 パーサー |
 | 並行処理 | GCD、Swift Concurrency、Combine、Actor |
 | MCP | 自作 Streamable HTTP + JSON-RPC 2.0 サーバー（サードパーティ依存なし） |
-| テスト | Swift Testing（138 件 / 23 スイート） |
+| テスト | Swift Testing（142 件 / 23 スイート） |
 
 リポジトリ構成：
 
@@ -239,7 +239,7 @@ docs/                            # ドキュメントとスクリーンショッ
 Issue と PR を歓迎します！
 
 1. リポジトリをフォークし機能ブランチを作成
-2. 提出前に `make test` を実行（138 件すべて通過すること）
+2. 提出前に `make test` を実行（142 件すべて通過すること）
 3. UI を変更した場合は `./scripts/generate-design-shots.sh` でスクリーンショットを更新
 4. 変更の動機と検証方法を書いて PR を作成
 

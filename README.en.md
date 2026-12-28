@@ -13,9 +13,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.55-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-138%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · **English** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -82,7 +82,7 @@ All 36 screenshots live in [`docs/design/`](docs/design/).
 - **Auto-select newest flow**: follows the newest request until you pick one, locks on manual selection, and resumes after clearing, filtering or deletion
 - **Multi-select & batch operations**: `⌘` click, `Shift` range, `⌘A` select all, `⌘⌫` delete, `Esc` exit; right-click to export or delete
 - Selection summary: method/status/scheme badges, host:port, URL, quick actions, duration/size/client/IP chips and a field grid
-- Request inspector: `Header` / `Query` / `Body` / `Form` / `Raw` / `TreeView` / `Summary` / `Comment`
+- Request inspector: `Header` / `Query` / `Body` / `Form` / `Raw` / `Summary` / `Comment`
 - Response inspector defaults to **Body**, switchable to `Header` / `Raw` / `TreeView` / `Summary`
 - Form and multipart bodies rendered with standard boundary formatting; TreeView switches to a key-value table for form types
 - **JSON code view**: line numbers, syntax highlighting, fully expanded by default, collapsible, incremental rendering, free cross-line selection with `⌘C`, field/value search with jump, and a live JSONPath bar at the bottom
@@ -145,11 +145,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Download the DMG (recommended)
 
-1. Download `iNet-0.3.55.dmg` from [`releases/0.3.55/`](releases/0.3.55/) (or use the same installer at the repository root)
+1. Download `iNet-0.3.56.dmg` from [`releases/0.3.56/`](releases/0.3.56/) (or use the same installer at the repository root)
 2. Open it and drag **iNet.app** into **Applications**
 3. If Gatekeeper blocks the first launch: **System Settings → Privacy & Security → Open Anyway**
 
-> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.55/iNet-0.3.55.dmg`.
+> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.56/iNet-0.3.56.dmg`.
 
 ### Build from source
 
@@ -160,7 +160,7 @@ git clone https://github.com/<your-org>/iNet.git
 cd iNet
 
 make build          # debug build
-make test           # run all tests (138)
+make test           # run all tests (142)
 make app            # build dist/iNet.app
 make dmg            # build dist/iNet-<version>.dmg
 ```
@@ -206,7 +206,7 @@ make dmg            # build dist/iNet-<version>.dmg
 | Networking | POSIX sockets, SecureTransport, hand-written HTTP/1.1 parser |
 | Concurrency | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Hand-rolled Streamable HTTP + JSON-RPC 2.0 server (no third-party dependencies) |
-| Tests | Swift Testing (138 tests / 23 suites) |
+| Tests | Swift Testing (142 tests / 23 suites) |
 
 Repository layout:
 
@@ -239,7 +239,7 @@ docs/                            # Docs and screenshots
 Issues and PRs are welcome!
 
 1. Fork the repo and create a feature branch
-2. Run `make test` before submitting (all 138 tests must pass)
+2. Run `make test` before submitting (all 142 tests must pass)
 3. If you change the UI, run `./scripts/generate-design-shots.sh` to refresh screenshots
 4. Open a PR describing the motivation and how it was verified
 
