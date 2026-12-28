@@ -487,3 +487,30 @@ struct FormBodyParserTests {
         #expect(members.map(\.value.summary) == ["1", "2"])
     }
 }
+
+@Suite("Pinned collapse policy")
+struct PinnedCollapsePolicyTests {
+    @Test func onlyFirstSeenPathsAreCollapsedByDefault() {
+        var seen: Set<String> = []
+        // 首次出现：/2 与 /2/client 默认折叠
+        let first = PinnedCollapsePolicy.defaultCollapsedKeys(
+            foldableKeys: ["host|/2", "host|/2/client"],
+            seenKeys: &seen
+        )
+        #expect(first == ["host|/2", "host|/2/client"])
+
+        // 用户手动展开 /2 后，又出现新的子路径：只有新路径折叠，/2 保持展开
+        let second = PinnedCollapsePolicy.defaultCollapsedKeys(
+            foldableKeys: ["host|/2", "host|/2/client", "host|/2/client/new"],
+            seenKeys: &seen
+        )
+        #expect(second == ["host|/2/client/new"])
+
+        // 再次刷新：没有任何新路径，不应产生折叠变更
+        let third = PinnedCollapsePolicy.defaultCollapsedKeys(
+            foldableKeys: ["host|/2", "host|/2/client", "host|/2/client/new"],
+            seenKeys: &seen
+        )
+        #expect(third.isEmpty)
+    }
+}

@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.53-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.54-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-125%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-127%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · **한국어** · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG 다운로드(권장)
 
-1. [`releases/0.3.53/`](releases/0.3.53/)에서 `iNet-0.3.53.dmg` 다운로드(저장소 루트의 동일 설치 파일도 사용 가능)
+1. [`releases/0.3.54/`](releases/0.3.54/)에서 `iNet-0.3.54.dmg` 다운로드(저장소 루트의 동일 설치 파일도 사용 가능)
 2. 열고 **iNet.app**을 **Applications**로 드래그
 3. 첫 실행이 Gatekeeper에 차단되면：**시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**
 
@@ -160,7 +160,7 @@ git clone https://github.com/android0414/iNet.git
 cd iNet
 
 make build          # 디버그 빌드
-make test           # 전체 테스트 실행(125개)
+make test           # 전체 테스트 실행(127개)
 make app            # dist/iNet.app 생성
 make dmg            # dist/iNet-<version>.dmg 생성
 ```
@@ -206,7 +206,7 @@ make dmg            # dist/iNet-<version>.dmg 생성
 | 네트워킹 | POSIX 소켓, SecureTransport, 자체 HTTP/1.1 파서 |
 | 동시성 | GCD, Swift Concurrency, Combine, Actor |
 | MCP | 자체 Streamable HTTP + JSON-RPC 2.0 서버(서드파티 의존성 없음) |
-| 테스트 | Swift Testing(125개 / 20개 스위트) |
+| 테스트 | Swift Testing(127개 / 22개 스위트) |
 
 저장소 구조：
 
@@ -239,7 +239,7 @@ docs/                            # 문서와 스크린샷
 Issue와 PR을 환영합니다!
 
 1. 저장소를 포크하고 기능 브랜치 생성
-2. 제출 전 `make test` 실행(125개 테스트 모두 통과)
+2. 제출 전 `make test` 실행(127개 테스트 모두 통과)
 3. UI를 변경했다면 `./scripts/generate-design-shots.sh`로 스크린샷 갱신
 4. 변경 동기와 검증 방법을 작성해 PR 제출
 

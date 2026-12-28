@@ -11,6 +11,9 @@ struct SidebarView: View {
     @State private var expandedPinnedURLs: Set<String> = []
     @State private var expandedDomainHosts: Set<String> = []
     @State private var collapsedDomainPaths: Set<String> = []
+    /// 固定区已出现过的可折叠路径：只有首次出现的路径才默认折叠，
+    /// 用户手动展开后不会被再次折叠。
+    @State private var seenPinnedPathKeys: Set<String> = []
     @State private var domainFilterText =
         ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_DOMAIN_FILTER"] ?? ""
     /// 固定树与域名树的渲染缓存：只在流量或固定项变化时重建（5000 条时单次约 30 ms）。
@@ -70,7 +73,8 @@ struct SidebarView: View {
     }
 
     /// 固定区内的路径节点默认折叠，用户点击行或箭头后再展开；
-    /// 新出现的可折叠路径也会自动加入折叠集合，保证默认是收起状态。
+    /// 只有首次出现的新路径会加入折叠集合，已经出现过的路径保持用户当前状态，
+    /// 避免抓包过程中新接口不断出现时把正在查看的路径折叠掉。
     /// 可折叠节点列表在固定树重建时一次算出并缓存，避免每次 body 求值都递归遍历整棵树。
     private var pinnedCollapseSignature: String {
         _ = pinnedSections
@@ -89,10 +93,12 @@ struct SidebarView: View {
     private func syncDefaultCollapsedPinnedPaths() {
         _ = pinnedSections
         let foldable = Set(pinnedCache.foldableKeys)
-        // 只补入尚未记录过的节点，用户手动展开过的路径保持不变。
-        let newlyAdded = foldable.subtracting(collapsedPinnedPaths)
-        guard !newlyAdded.isEmpty else { return }
-        collapsedPinnedPaths.formUnion(newlyAdded)
+        let newlyDiscovered = PinnedCollapsePolicy.defaultCollapsedKeys(
+            foldableKeys: foldable,
+            seenKeys: &seenPinnedPathKeys
+        )
+        guard !newlyDiscovered.isEmpty else { return }
+        collapsedPinnedPaths.formUnion(newlyDiscovered)
     }
 
     private var pinnedSections: [PinnedHostSection] {

@@ -301,7 +301,7 @@ struct JSONCodeEditorView: View {
                     ancestorFolds: analysis.ancestorFolds(forLine: index)
                 )
             }
-            let defaultFolds = applyDefaultFolds
+            let defaultFolds = applyDefaultFolds && collapseLevel > 0
                 ? analysis.defaultCollapsedStarts(minimumLevel: collapseLevel)
                 : []
             await MainActor.run {

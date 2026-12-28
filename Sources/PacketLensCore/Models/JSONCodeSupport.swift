@@ -38,7 +38,8 @@ public struct JSONCodeAnalysis: Equatable, Sendable {
 
     /// Folds containers at and below the requested one-based JSON nesting level.
     public func defaultCollapsedStarts(minimumLevel: Int = 3) -> Set<Int> {
-        Set(
+        guard minimumLevel > 0 else { return [] }
+        return Set(
             foldRanges
                 .filter { $0.nestingLevel >= minimumLevel }
                 .map(\.startLine)

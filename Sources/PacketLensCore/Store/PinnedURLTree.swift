@@ -104,6 +104,25 @@ public struct SidebarHostSection: Identifiable, Equatable, Sendable {
     }
 }
 
+/// 固定区路径树的默认折叠策略。
+///
+/// 只对「首次出现」的可折叠路径做默认折叠；已经出现过的路径（尤其是用户手动展开过的）
+/// 不会被重新折叠，避免抓包过程中不断出现新路径时把正在查看的接口折叠掉。
+public enum PinnedCollapsePolicy {
+    /// 返回本次需要新增折叠的键。
+    /// - Parameters:
+    ///   - foldableKeys: 当前树中所有可折叠路径的键。
+    ///   - seenKeys: 已经出现过的键（会就地更新）。
+    public static func defaultCollapsedKeys(
+        foldableKeys: Set<String>,
+        seenKeys: inout Set<String>
+    ) -> Set<String> {
+        let newlyDiscovered = foldableKeys.subtracting(seenKeys)
+        seenKeys.formUnion(foldableKeys)
+        return newlyDiscovered
+    }
+}
+
 public enum PinnedURLTree {
     /// 解析固定 URL 的 endpointKey（host[:port]），供界面层按域名缓存固定树时使用。
     public static func endpointKey(forPinnedURL raw: String) -> String? {

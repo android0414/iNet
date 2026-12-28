@@ -292,3 +292,22 @@ struct JSONCodeSupportTests {
         #expect(expanded == displayed)
     }
 }
+
+@Suite("JSON default folding")
+struct JSONDefaultFoldTests {
+    @Test func zeroLevelMeansFullyExpanded() {
+        let multi = """
+        {
+          "config": {
+            "paging": {
+              "threshold": 10
+            }
+          }
+        }
+        """
+        let analysis = JSONCodeAnalyzer.analyze(lines: multi.components(separatedBy: "\n"))
+        #expect(analysis.defaultCollapsedStarts(minimumLevel: 0).isEmpty)
+        #expect(analysis.defaultCollapsedStarts(minimumLevel: -1).isEmpty)
+        #expect(!analysis.defaultCollapsedStarts(minimumLevel: 3).isEmpty)
+    }
+}

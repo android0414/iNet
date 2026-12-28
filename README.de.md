@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.53-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.54-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-125%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-127%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · **Deutsch** · [Français](./README.fr.md)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG herunterladen (empfohlen)
 
-1. `iNet-0.3.53.dmg` aus [`releases/0.3.53/`](releases/0.3.53/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
+1. `iNet-0.3.54.dmg` aus [`releases/0.3.54/`](releases/0.3.54/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
 2. Öffnen und **iNet.app** in **Applications** ziehen
 3. Falls Gatekeeper den ersten Start blockiert：**Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen**
 
@@ -206,7 +206,7 @@ make dmg            # dist/iNet-<version>.dmg erzeugen
 | Netzwerk | POSIX-Sockets, SecureTransport, eigener HTTP/1.1-Parser |
 | Nebenläufigkeit | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Eigener Streamable-HTTP- und JSON-RPC-2.0-Server (ohne Fremdbibliotheken) |
-| Tests | Swift Testing (125 Tests / 20 Suites) |
+| Tests | Swift Testing (127 Tests / 22 Suites) |
 
 Repository-Struktur:
 
@@ -239,7 +239,7 @@ docs/                            # Dokumente und Screenshots
 Issues und Pull Requests sind willkommen!
 
 1. Repository forken und Feature-Branch anlegen
-2. Vor dem Einreichen `make test` ausführen (alle 125 Tests müssen bestehen)
+2. Vor dem Einreichen `make test` ausführen (alle 127 Tests müssen bestehen)
 3. Bei UI-Änderungen `./scripts/generate-design-shots.sh` ausführen
 4. PR mit Motivation und Verifikation beschreiben
 
