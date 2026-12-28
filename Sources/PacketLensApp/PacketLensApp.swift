@@ -178,6 +178,12 @@ struct PacketLensCommands: Commands {
         }
 
         CommandMenu("工具") {
+            Button("更改代理端口…") {
+                model.openProxyPort()
+            }
+
+            Divider()
+
             Button("插件中心…") {
                 model.openPluginCenter()
             }

@@ -23,6 +23,8 @@ struct JSONCodeEditorView: View {
     @State private var hoveredLineID: Int?
     @State private var documentRevision = 0
     @State private var scrollRequest: JSONCodeScrollTarget?
+    @State private var buildGeneration = 0
+    @State private var isLoading = false
 
     private var joinedText: String {
         lines.map(\.text).joined(separator: "\n")
@@ -84,7 +86,15 @@ struct JSONCodeEditorView: View {
                 Divider().opacity(0.32)
             }
 
-            if isEmptyDocument {
+            if isEmptyDocument && isLoading {
+                VStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("正在解析 JSON…")
+                        .font(.system(size: 11.2))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            } else if isEmptyDocument {
                 Text(placeholder)
                     .font(.system(size: 11.2, design: .monospaced))
                     .foregroundStyle(Theme.textTertiary)
@@ -105,15 +115,18 @@ struct JSONCodeEditorView: View {
         .onAppear {
             if !hasBuilt {
                 build(from: text, applyDefaultFolds: true)
+            } else {
+                recomputeMatches(resetCurrent: true)
+                jumpToFirstMatchIfNeeded()
             }
+        }
+        .onChange(of: lines.count) { _, _ in
             recomputeMatches(resetCurrent: true)
             jumpToFirstMatchIfNeeded()
         }
         .onChange(of: text) { _, newValue in
             guard newValue != joinedText else { return }
             build(from: newValue, applyDefaultFolds: true)
-            recomputeMatches(resetCurrent: true)
-            jumpToFirstMatchIfNeeded()
         }
         .onChange(of: searchText) { _, _ in
             recomputeMatches(resetCurrent: true)
@@ -268,32 +281,45 @@ struct JSONCodeEditorView: View {
     }
 
     private func build(from source: String, applyDefaultFolds: Bool) {
-        let rawLines = source.components(separatedBy: "\n")
-        let analysis = JSONCodeAnalyzer.analyze(lines: rawLines)
-        let newFoldEnds = analysis.foldEnds
-
-        lines = rawLines.enumerated().map { index, lineText in
-            JSONCodeEditorLine(
-                id: index,
-                text: lineText,
-                visualDepth: JSONCodeLayout.leadingSpaces(in: lineText) / 2,
-                foldEnd: newFoldEnds[index],
-                ancestorFolds: analysis.ancestorFolds(forLine: index)
-            )
-        }
-        foldEnds = newFoldEnds
-
-        if applyDefaultFolds {
-            collapsedStarts = defaultCollapsedLevel > 0
-                ? analysis.defaultCollapsedStarts(minimumLevel: defaultCollapsedLevel)
+        // 大 JSON（数万行）的分析在后台线程完成，避免切换请求或打开 Body 时阻塞主线程；
+        // 结束后再回到主线程一次性写入状态。
+        buildGeneration &+= 1
+        let generation = buildGeneration
+        let collapseLevel = defaultCollapsedLevel
+        isLoading = true
+        Task.detached(priority: .userInitiated) {
+            let rawLines = source.components(separatedBy: "\n")
+            let analysis = JSONCodeAnalyzer.analyze(lines: rawLines)
+            let newFoldEnds = analysis.foldEnds
+            let computedPaths = JSONCodePathAnalyzer.paths(lines: rawLines)
+            let editorLines = rawLines.enumerated().map { index, lineText in
+                JSONCodeEditorLine(
+                    id: index,
+                    text: lineText,
+                    visualDepth: JSONCodeLayout.leadingSpaces(in: lineText) / 2,
+                    foldEnd: newFoldEnds[index],
+                    ancestorFolds: analysis.ancestorFolds(forLine: index)
+                )
+            }
+            let defaultFolds = applyDefaultFolds
+                ? analysis.defaultCollapsedStarts(minimumLevel: collapseLevel)
                 : []
-        } else {
-            collapsedStarts.formIntersection(Set(newFoldEnds.keys))
+            await MainActor.run {
+                guard generation == self.buildGeneration else { return }
+                self.lines = editorLines
+                self.foldEnds = newFoldEnds
+                if applyDefaultFolds {
+                    self.collapsedStarts = defaultFolds
+                } else {
+                    self.collapsedStarts.formIntersection(Set(newFoldEnds.keys))
+                }
+                self.linePaths = computedPaths
+                self.refreshVisibleLines()
+                self.hasBuilt = true
+                self.isLoading = false
+                self.documentRevision &+= 1
+            }
         }
-        linePaths = JSONCodePathAnalyzer.paths(lines: rawLines)
-        refreshVisibleLines()
-        hasBuilt = true
-        documentRevision &+= 1
     }
 
     private func toggleFold(_ lineIndex: Int) {
@@ -324,10 +350,24 @@ struct JSONCodeEditorView: View {
     }
 
     private func recomputeMatches(resetCurrent: Bool) {
-        let found = JSONCodeSearch.matches(
-            query: normalizedSearchQuery,
-            lines: lines.map(\.text)
-        )
+        let query = normalizedSearchQuery
+        let sourceLines = lines.map(\.text)
+        if query.isEmpty || sourceLines.count < 2_000 {
+            applyMatches(JSONCodeSearch.matches(query: query, lines: sourceLines), resetCurrent: resetCurrent)
+            return
+        }
+        // 大文档搜索放后台线程，避免输入搜索词时阻塞 UI。
+        let generation = buildGeneration
+        Task.detached(priority: .userInitiated) {
+            let found = JSONCodeSearch.matches(query: query, lines: sourceLines)
+            await MainActor.run {
+                guard generation == self.buildGeneration else { return }
+                self.applyMatches(found, resetCurrent: resetCurrent)
+            }
+        }
+    }
+
+    private func applyMatches(_ found: [JSONCodeSearchMatch], resetCurrent: Bool) {
         matches = found
         var byLine: [Int: [NSRange]] = [:]
         for match in found {

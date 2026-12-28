@@ -19,6 +19,7 @@ enum PanelKind: String, Hashable {
     case replayEditor
     case mcpGuide
     case pluginExtensionGuide
+    case proxyPort
 
     var title: String {
         switch self {
@@ -36,6 +37,7 @@ enum PanelKind: String, Hashable {
         case .replayEditor: return "编辑并重复"
         case .mcpGuide: return "MCP 使用说明与示例"
         case .pluginExtensionGuide: return "扩展插件：内置与外置"
+        case .proxyPort: return "更改代理端口"
         }
     }
 
@@ -55,6 +57,7 @@ enum PanelKind: String, Hashable {
         case .replayEditor: return NSSize(width: 1_160, height: 740)
         case .mcpGuide: return NSSize(width: 860, height: 680)
         case .pluginExtensionGuide: return NSSize(width: 860, height: 640)
+        case .proxyPort: return NSSize(width: 600, height: 560)
         }
     }
 
@@ -74,6 +77,7 @@ enum PanelKind: String, Hashable {
         case .replayEditor: return NSSize(width: 900, height: 600)
         case .mcpGuide: return NSSize(width: 680, height: 480)
         case .pluginExtensionGuide: return NSSize(width: 680, height: 460)
+        case .proxyPort: return NSSize(width: 520, height: 480)
         }
     }
 }
@@ -224,6 +228,12 @@ final class PanelWindowController: NSObject, NSWindowDelegate {
     func presentPluginExtensionGuide(model: AppModel) {
         show(.pluginExtensionGuide, model: model) {
             PluginExtensionGuideView()
+        }
+    }
+
+    func presentProxyPort(model: AppModel) {
+        show(.proxyPort, model: model) {
+            ProxyPortView()
         }
     }
 

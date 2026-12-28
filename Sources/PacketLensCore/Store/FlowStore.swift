@@ -302,31 +302,238 @@ public final class FlowStore: ObservableObject {
 
     public let maxFlows: Int
 
+    /// 流量集合的增量变更通知，供 MCP 快照等外部消费者做增量同步，
+    /// 避免每条新请求都整表重建快照。
+    public enum FlowMutation: Sendable {
+        case upsert(CaptureFlow)
+        case remove(ids: Set<UUID>)
+        case reset
+    }
+    public var onMutation: ((FlowMutation) -> Void)?
+
     /// 数据版本号：只在流量集合变化时递增，供界面层缓存派生结果（域名树等）。
     public private(set) var flowsRevision: Int = 0
 
     private var filteredCache: [CaptureFlow]?
+    /// 当前 filteredCache 对应的筛选签名；签名一致时才做增量更新。
+    private var filteredSignature: FilterSignature = .init()
     private var searchHaystackCache: [UUID: String]?
-    private var statsCache: FlowStats?
     /// 无筛选时的最新请求缓存：避免每条新请求都扫描全量流量（5000 条约 1.5 ms）。
     private var newestUnfilteredFlow: CaptureFlow?
-    private var appGroupsCache: [FlowGroup]?
-    private var domainGroupsCache: [FlowGroup]?
-    private var domainSectionsCache: [SidebarHostSection]?
 
-    public init(maxFlows: Int = 5_000) {
+    // MARK: Incremental indexes
+
+    /// 域名 → (路径 → 计数)。每次 upsert/delete 只调整受影响的 1–2 个条目，
+    /// 侧栏域名树与固定树直接读取该索引，不再遍历全量流量。
+    private var hostPathCounts: [String: [String: Int]] = [:]
+    /// endpointKey（host[:port]）→ (路径 → 计数)，供固定区树增量构建。
+    private var endpointPathCounts: [String: [String: Int]] = [:]
+    /// 域名树的逐域名缓存：只重建发生变化的域名节点。
+    private var hostSectionCache: [String: SidebarHostSection] = [:]
+    private var dirtyDomainHosts: Set<String> = []
+    /// 客户端应用 → 计数，按增量维护。
+    private var appCounts: [String: Int] = [:]
+    /// 全局统计的增量值，随 upsert/delete/收藏开关同步更新。
+    private var incrementalStats = FlowStats(total: 0, http: 0, https: 0, websockets: 0, tunnels: 0, errors: 0, favorites: 0)
+    private var statsValid = false
+
+    /// 正文总内存预算：默认 64 MB。超出后自动收缩最老记录的正文，
+    /// 防止长时间抓包把几百 MB 的视频/图片留在内存里拖慢界面。
+    public let maxBodyMemoryBytes: Int
+    private var retainedBodyBytes = 0
+
+    private struct FilterSignature: Equatable {
+        var filter: FlowFilter = .all
+        var contentFilter: ContentFilter = .all
+        var selectedDomain: String?
+        var selectedEndpointKey: String?
+        var selectedPathPrefix: String?
+        var selectedApp: String?
+        var searchText: String = ""
+        var sortColumn: FlowSortColumn = .sequence
+        var sortAscending: Bool = false
+
+        init() {}
+
+        @MainActor
+        init(store: FlowStore) {
+            filter = store.filter
+            contentFilter = store.contentFilter
+            selectedDomain = store.selectedDomain
+            selectedEndpointKey = store.selectedEndpointKey
+            selectedPathPrefix = store.selectedPathPrefix
+            selectedApp = store.selectedApp
+            searchText = store.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            sortColumn = store.sortOrder.column
+            sortAscending = store.sortOrder.ascending
+        }
+    }
+
+    public init(maxFlows: Int = 5_000, maxBodyMemoryBytes: Int = 64 * 1024 * 1024) {
         self.maxFlows = max(1, maxFlows)
+        self.maxBodyMemoryBytes = max(1_024 * 1_024, maxBodyMemoryBytes)
     }
 
     private func invalidateDerivedCaches() {
-        filteredCache = nil
-        searchHaystackCache = nil
-        statsCache = nil
-        appGroupsCache = nil
-        domainGroupsCache = nil
-        domainSectionsCache = nil
-        newestUnfilteredFlow = nil
+        // filteredCache 由 upsert/delete 增量维护；筛选条件变化才整体失效。
         flowsRevision &+= 1
+    }
+
+    // MARK: - Body memory budget
+
+    private static func flowBodyBytes(_ flow: CaptureFlow) -> Int {
+        flow.request.body.data.count + (flow.response?.body.data.count ?? 0)
+    }
+
+    /// 超过正文内存预算时，从最旧的记录开始收缩正文预览（只保留前 32 KB），
+    /// 直到回到预算内。记录本身与 Header 保留，仍可查看请求列表与摘要。
+    private func enforceBodyBudget() {
+        guard retainedBodyBytes > maxBodyMemoryBytes else { return }
+        let previewLimit = 32 * 1024
+        // 从最旧的记录开始（flows 按到达顺序追加，最旧记录在数组前部）。
+        var index = 0
+        var scanned = 0
+        while retainedBodyBytes > maxBodyMemoryBytes, index < flows.count, scanned < 512 {
+            let requestBytes = flows[index].request.body.data.count
+            let responseBytes = flows[index].response?.body.data.count ?? 0
+            if requestBytes > previewLimit || responseBytes > previewLimit {
+                if requestBytes > previewLimit, let body = flows[index].request.body.shrunk(to: previewLimit) {
+                    retainedBodyBytes -= requestBytes - body.data.count
+                    flows[index].request.body = body
+                }
+                if responseBytes > previewLimit,
+                   let response = flows[index].response,
+                   let body = response.body.shrunk(to: previewLimit) {
+                    retainedBodyBytes -= responseBytes - body.data.count
+                    flows[index].response?.body = body
+                }
+            }
+            index += 1
+            scanned += 1
+        }
+    }
+
+    // MARK: - Incremental indexes
+
+    private static func statTokens(for flow: CaptureFlow) -> (http: Int, https: Int, ws: Int, tunnel: Int, error: Int, favorite: Int) {
+        var http = 0, https = 0, tunnel = 0
+        switch flow.kind {
+        case .http: http = 1
+        case .https: https = 1
+        case .tunnel: tunnel = 1
+        case .websocket: break
+        }
+        return (http, https, flow.isWebSocket ? 1 : 0, tunnel, flow.isError ? 1 : 0, flow.isFavorite ? 1 : 0)
+    }
+
+    private func applyStats(_ flow: CaptureFlow, delta: Int) {
+        let tokens = Self.statTokens(for: flow)
+        incrementalStats = FlowStats(
+            total: max(0, incrementalStats.total + delta),
+            http: max(0, incrementalStats.http + delta * tokens.http),
+            https: max(0, incrementalStats.https + delta * tokens.https),
+            websockets: max(0, incrementalStats.websockets + delta * tokens.ws),
+            tunnels: max(0, incrementalStats.tunnels + delta * tokens.tunnel),
+            errors: max(0, incrementalStats.errors + delta * tokens.error),
+            favorites: max(0, incrementalStats.favorites + delta * tokens.favorite)
+        )
+    }
+
+    private func addToHostIndex(_ flow: CaptureFlow) {
+        let host = flow.host
+        guard !host.isEmpty else { return }
+        let path = flow.pathWithoutQuery
+        var counts = hostPathCounts[host] ?? [:]
+        counts[path, default: 0] += 1
+        hostPathCounts[host] = counts
+        let endpoint = flow.endpointKey
+        var endpointCounts = endpointPathCounts[endpoint] ?? [:]
+        endpointCounts[path, default: 0] += 1
+        endpointPathCounts[endpoint] = endpointCounts
+        dirtyDomainHosts.insert(host)
+        if let app = flow.clientAppName, !app.isEmpty {
+            appCounts[app, default: 0] += 1
+        }
+    }
+
+    private func removeFromHostIndex(_ flow: CaptureFlow) {
+        let host = flow.host
+        guard !host.isEmpty else { return }
+        let path = flow.pathWithoutQuery
+        if var counts = hostPathCounts[host] {
+            if let count = counts[path] {
+                if count <= 1 {
+                    counts.removeValue(forKey: path)
+                } else {
+                    counts[path] = count - 1
+                }
+            }
+            if counts.isEmpty {
+                hostPathCounts.removeValue(forKey: host)
+            } else {
+                hostPathCounts[host] = counts
+            }
+        }
+        let endpoint = flow.endpointKey
+        if var endpointCounts = endpointPathCounts[endpoint] {
+            if let count = endpointCounts[path] {
+                if count <= 1 {
+                    endpointCounts.removeValue(forKey: path)
+                } else {
+                    endpointCounts[path] = count - 1
+                }
+            }
+            if endpointCounts.isEmpty {
+                endpointPathCounts.removeValue(forKey: endpoint)
+            } else {
+                endpointPathCounts[endpoint] = endpointCounts
+            }
+        }
+        dirtyDomainHosts.insert(host)
+        if let app = flow.clientAppName, !app.isEmpty {
+            let count = appCounts[app] ?? 0
+            if count <= 1 {
+                appCounts.removeValue(forKey: app)
+            } else {
+                appCounts[app] = count - 1
+            }
+        }
+    }
+
+    private func rebuildIndexesFromScratch() {
+        hostPathCounts.removeAll(keepingCapacity: true)
+        endpointPathCounts.removeAll(keepingCapacity: true)
+        hostSectionCache.removeAll(keepingCapacity: true)
+        dirtyDomainHosts.removeAll(keepingCapacity: true)
+        appCounts.removeAll(keepingCapacity: true)
+        var stats = FlowStats(total: 0, http: 0, https: 0, websockets: 0, tunnels: 0, errors: 0, favorites: 0)
+        var totalBody = 0
+        for flow in flows {
+            if !flow.host.isEmpty {
+                var counts = hostPathCounts[flow.host] ?? [:]
+                counts[flow.pathWithoutQuery, default: 0] += 1
+                hostPathCounts[flow.host] = counts
+                var endpointCounts = endpointPathCounts[flow.endpointKey] ?? [:]
+                endpointCounts[flow.pathWithoutQuery, default: 0] += 1
+                endpointPathCounts[flow.endpointKey] = endpointCounts
+            }
+            if let app = flow.clientAppName, !app.isEmpty {
+                appCounts[app, default: 0] += 1
+            }
+            let tokens = Self.statTokens(for: flow)
+            stats = FlowStats(
+                total: stats.total + 1,
+                http: stats.http + tokens.http,
+                https: stats.https + tokens.https,
+                websockets: stats.websockets + tokens.ws,
+                tunnels: stats.tunnels + tokens.tunnel,
+                errors: stats.errors + tokens.error,
+                favorites: stats.favorites + tokens.favorite
+            )
+            totalBody += Self.flowBodyBytes(flow)
+        }
+        incrementalStats = stats
+        retainedBodyBytes = totalBody
     }
 
     /// 当前是否存在任何列表筛选（不含排序）。
@@ -350,6 +557,7 @@ public final class FlowStore: ObservableObject {
         if let cached = filteredCache { return cached }
         let result = computeFilteredFlows()
         filteredCache = result
+        filteredSignature = FilterSignature(store: self)
         return result
     }
 
@@ -364,24 +572,94 @@ public final class FlowStore: ObservableObject {
         var result: [CaptureFlow] = []
         result.reserveCapacity(flows.count)
         for flow in flows {
-            guard filter.matches(flow) else { continue }
-            guard contentFilter.matches(flow) else { continue }
-            if let selectedDomain, flow.host != selectedDomain { continue }
-            if let selectedEndpointKey, flow.endpointKey != selectedEndpointKey { continue }
-            if let selectedPathPrefix {
-                let flowPath = flow.pathWithoutQuery
-                if selectedPathPrefix != "/",
-                   flowPath != selectedPathPrefix,
-                   !flowPath.hasPrefix(selectedPathPrefix + "/") { continue }
+            if matchesCurrentFilter(flow, lowercasedQuery: query, haystack: haystacks?[flow.id]) {
+                result.append(flow)
             }
-            if let selectedApp, flow.clientAppName != selectedApp { continue }
-            if let haystacks {
-                let haystack = haystacks[flow.id] ?? Self.makeSearchHaystack(flow)
-                if !UTF8Search.contains(haystack, query) { continue }
-            }
-            result.append(flow)
         }
         return sortedForDisplay(result)
+    }
+
+    /// 增量更新 filteredCache：当筛选/排序条件未变化时，
+    /// 只把新插入或更新的单条流量合并进已有列表，避免每条请求都全表重算。
+    private func updateFilteredCacheIncrementally(for flow: CaptureFlow, wasPresent: Bool) {
+        guard let cached = filteredCache else { return }
+        guard FilterSignature(store: self) == filteredSignature else {
+            filteredCache = nil
+            return
+        }
+        let query = filteredSignature.searchText
+        let matches = matchesCurrentFilter(flow, lowercasedQuery: query, haystack: query.isEmpty ? nil : searchHaystackCache?[flow.id])
+
+        // 先移除旧条目（如果存在）。
+        var updated = cached
+        if wasPresent, let existingIndex = updated.firstIndex(where: { $0.id == flow.id }) {
+            updated.remove(at: existingIndex)
+        } else if let existingIndex = updated.firstIndex(where: { $0.id == flow.id }) {
+            updated.remove(at: existingIndex)
+        }
+
+        guard matches else {
+            guard updated.count != cached.count else { return }
+            filteredCache = updated
+            return
+        }
+
+        // 按当前排序插入新条目（默认 ID 降序时插到最前，避免整体重排）。
+        let order = sortOrder
+        if order.column == .sequence {
+            if order.ascending {
+                updated.append(flow)
+                // 保持单调：通常新请求序号最大，直接追加；若不是则回退到排序。
+                if updated.count >= 2, updated[updated.count - 2].sequence > flow.sequence {
+                    updated = sortedForDisplay(updated)
+                }
+            } else {
+                updated.insert(flow, at: 0)
+                if updated.count >= 2, updated[1].sequence > flow.sequence {
+                    updated = sortedForDisplay(updated)
+                }
+            }
+        } else {
+            // 非 ID 排序：二分查找插入位置。
+            var low = 0
+            var high = updated.count
+            while low < high {
+                let mid = (low + high) / 2
+                if order.areInIncreasingOrder(updated[mid], flow) {
+                    low = mid + 1
+                } else {
+                    high = mid
+                }
+            }
+            updated.insert(flow, at: low)
+        }
+        filteredCache = updated
+
+        // 若当前选中项因内容变化被筛选排除，自动回退。
+        if let selectedFlowID, !hasUserSelectedFlow,
+           !updated.contains(where: { $0.id == selectedFlowID }) {
+            autoSelectFirstFlowIfNeeded()
+        }
+    }
+
+    /// 单条流量是否满足当前筛选条件（用于增量更新 filteredCache）。
+    private func matchesCurrentFilter(_ flow: CaptureFlow, lowercasedQuery query: String, haystack: String?) -> Bool {
+        guard filter.matches(flow) else { return false }
+        guard contentFilter.matches(flow) else { return false }
+        if let selectedDomain, flow.host != selectedDomain { return false }
+        if let selectedEndpointKey, flow.endpointKey != selectedEndpointKey { return false }
+        if let selectedPathPrefix {
+            let flowPath = flow.pathWithoutQuery
+            if selectedPathPrefix != "/",
+               flowPath != selectedPathPrefix,
+               !flowPath.hasPrefix(selectedPathPrefix + "/") { return false }
+        }
+        if let selectedApp, flow.clientAppName != selectedApp { return false }
+        if !query.isEmpty {
+            let text = haystack ?? searchHaystackCache?[flow.id] ?? Self.makeSearchHaystack(flow)
+            if !UTF8Search.contains(text, query) { return false }
+        }
+        return true
     }
 
     /// 每条流量的搜索文本（小写拼接）按流量版本缓存；
@@ -429,10 +707,17 @@ public final class FlowStore: ObservableObject {
         return input.sorted { order.areInIncreasingOrder($0, $1) }
     }
 
+    public private(set) var selectedFlowRevision = 0
+
     public var selectedFlow: CaptureFlow? {
         guard let selectedFlowID else { return nil }
-        return flows.first { $0.id == selectedFlowID }
+        if let cached = selectedFlowCache, cached.id == selectedFlowID { return cached }
+        guard let found = flows.first(where: { $0.id == selectedFlowID }) else { return nil }
+        selectedFlowCache = found
+        return found
     }
+
+    private var selectedFlowCache: CaptureFlow?
 
     /// 当前多选中的请求（按当前列表顺序排列）。
     public var selectedFlows: [CaptureFlow] {
@@ -617,77 +902,116 @@ public final class FlowStore: ObservableObject {
         return newest
     }
 
-    /// 全局统计，单次线性扫描并缓存（侧栏与底部状态栏每次刷新都会读取）。
+    /// 全局统计：由 upsert/delete/收藏切换增量维护，读路径为 O(1)。
     public var stats: FlowStats {
-        if let cached = statsCache { return cached }
-        var http = 0
-        var https = 0
-        var websockets = 0
-        var tunnels = 0
-        var errors = 0
-        var favorites = 0
-        for flow in flows {
-            switch flow.kind {
-            case .http: http += 1
-            case .https: https += 1
-            case .tunnel: tunnels += 1
-            case .websocket: break
-            }
-            if flow.isWebSocket { websockets += 1 }
-            if flow.isError { errors += 1 }
-            if flow.isFavorite { favorites += 1 }
+        if !statsValid {
+            // 仅当索引从未初始化（例如直接替换 flows）时才全量重建。
+            rebuildIndexesFromScratch()
+            statsValid = true
         }
-        let stats = FlowStats(
-            total: flows.count,
-            http: http,
-            https: https,
-            websockets: websockets,
-            tunnels: tunnels,
-            errors: errors,
-            favorites: favorites
-        )
-        statsCache = stats
-        return stats
+        return incrementalStats
     }
 
+    /// 域名列表：直接由增量索引的 key 构建，不再遍历流量。
     public var domainGroups: [FlowGroup] {
-        if let cached = domainGroupsCache { return cached }
-        let groups = groupCounts { $0.host }
-        domainGroupsCache = groups
+        var groups: [FlowGroup] = []
+        groups.reserveCapacity(hostPathCounts.count)
+        for (host, counts) in hostPathCounts {
+            var total = 0
+            for count in counts.values { total += count }
+            if total > 0 { groups.append(FlowGroup(name: host, count: total)) }
+        }
+        groups.sort { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
         return groups
+    }
+
+    /// 单个域名的侧栏路径树（按域名增量构建）。
+    public func domainSection(for host: String) -> SidebarHostSection? {
+        guard let counts = hostPathCounts[host], !counts.isEmpty else { return nil }
+        return PinnedURLTree.buildHostSection(host: host, pathCounts: counts)
+    }
+
+    public func pathCounts(for host: String) -> [String: Int] {
+        hostPathCounts[host] ?? [:]
+    }
+
+    public func domainPathCounts() -> [String: [String: Int]] {
+        hostPathCounts
     }
 
     public var appGroups: [FlowGroup] {
-        if let cached = appGroupsCache { return cached }
-        let groups = groupCounts { flow in
-            guard let name = flow.clientAppName, !name.isEmpty else { return nil }
-            return name
+        var groups: [FlowGroup] = []
+        groups.reserveCapacity(appCounts.count)
+        for (name, count) in appCounts where count > 0 {
+            groups.append(FlowGroup(name: name, count: count))
         }
-        appGroupsCache = groups
+        groups.sort { lhs, rhs in
+            if lhs.count != rhs.count { return lhs.count > rhs.count }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
         return groups
     }
 
-    /// 左侧栏域名/IP 路径树，按流量版本缓存（5000 条时单次构建约 30 ms）。
+    /// 左侧栏域名/IP 路径树：只重建发生变化的域名节点，其余域名复用缓存。
     public var domainSections: [SidebarHostSection] {
-        if let cached = domainSectionsCache { return cached }
-        let sections = PinnedURLTree.buildDomainSections(flows: flows)
-        domainSectionsCache = sections
+        if !dirtyDomainHosts.isEmpty {
+            for host in dirtyDomainHosts {
+                if let counts = hostPathCounts[host], !counts.isEmpty {
+                    hostSectionCache[host] = PinnedURLTree.buildHostSection(host: host, pathCounts: counts)
+                } else {
+                    hostSectionCache.removeValue(forKey: host)
+                }
+            }
+            dirtyDomainHosts.removeAll(keepingCapacity: true)
+        }
+        var sections = Array(hostSectionCache.values)
+        sections.sort { lhs, rhs in
+            if lhs.totalCount != rhs.totalCount { return lhs.totalCount > rhs.totalCount }
+            return lhs.displayHost.localizedStandardCompare(rhs.displayHost) == .orderedAscending
+        }
         return sections
     }
 
+    /// 固定区树所需的 endpointKey 路径计数。
+    public func pathCounts(forEndpointKey endpointKey: String) -> [String: Int] {
+        endpointPathCounts[endpointKey] ?? [:]
+    }
+
     public func upsert(_ flow: CaptureFlow) {
-        if let index = flows.firstIndex(where: { $0.id == flow.id }) {
-            flows[index] = flow
+        if flow.id == selectedFlowID {
+            // 选中项正在更新（例如 active → completed）：让 inspector 立即拿到新状态。
+            selectedFlowCache = nil; selectedFlowRevision &+= 1
+        }
+        let existingIndex = flows.firstIndex { $0.id == flow.id }
+        if let index = existingIndex {
+            let old = flows[index]
+            if old != flow {
+                let oldBytes = Self.flowBodyBytes(old)
+                let newBytes = Self.flowBodyBytes(flow)
+                retainedBodyBytes += newBytes - oldBytes
+                removeFromHostIndex(old)
+                addToHostIndex(flow)
+                applyStats(old, delta: -1)
+                applyStats(flow, delta: 1)
+                flows[index] = flow
+            }
         } else {
             flows.append(flow)
+            retainedBodyBytes += Self.flowBodyBytes(flow)
+            addToHostIndex(flow)
+            applyStats(flow, delta: 1)
         }
+        statsValid = true
 
+        var evictedIDs: Set<UUID> = []
         if flows.count > maxFlows {
             let overflow = flows.count - maxFlows
             let removedIDs: Set<UUID>
             if overflow == 1 {
                 // 稳态下每次只超出 1 条：移除序号最小的一条，避免每次淘汰都做全量排序。
-                // 用 unsafe buffer 扫描，避免循环中反复经过 @Published 的 getter（5000 条约 4 ms → 0.04 ms）。
                 let minimumIndex = flows.withUnsafeBufferPointer { buffer -> Int in
                     guard let base = buffer.baseAddress, buffer.count > 1 else { return 0 }
                     var index = 0
@@ -701,13 +1025,25 @@ public final class FlowStore: ObservableObject {
                     }
                     return index
                 }
-                removedIDs = [flows[minimumIndex].id]
+                let removed = flows[minimumIndex]
+                removedIDs = [removed.id]
+                retainedBodyBytes -= Self.flowBodyBytes(removed)
+                removeFromHostIndex(removed)
+                applyStats(removed, delta: -1)
                 flows.remove(at: minimumIndex)
             } else {
                 flows.sort { $0.sequence < $1.sequence }
-                removedIDs = Set(flows.prefix(overflow).map(\.id))
+                let removed = Array(flows.prefix(overflow))
+                removedIDs = Set(removed.map(\.id))
+                for flow in removed {
+                    retainedBodyBytes -= Self.flowBodyBytes(flow)
+                    removeFromHostIndex(flow)
+                    applyStats(flow, delta: -1)
+                    if flow.id == selectedFlowID { selectedFlowCache = nil; selectedFlowRevision &+= 1 }
+                }
                 flows.removeFirst(overflow)
             }
+            evictedIDs = removedIDs
             selectedFlowIDs.subtract(removedIDs)
             if let anchor = selectionAnchorID, removedIDs.contains(anchor) {
                 selectionAnchorID = nil
@@ -718,6 +1054,28 @@ public final class FlowStore: ObservableObject {
             }
         }
 
+        enforceBodyBudget()
+        newestUnfilteredFlow = nil
+        if !evictedIDs.isEmpty {
+            if let cached = filteredCache {
+                filteredCache = cached.filter { !evictedIDs.contains($0.id) }
+            }
+            if let hays = searchHaystackCache {
+                var updatedHays = hays
+                for id in evictedIDs { updatedHays.removeValue(forKey: id) }
+                searchHaystackCache = updatedHays
+            }
+        }
+        if searchHaystackCache != nil {
+            searchHaystackCache?[flow.id] = Self.makeSearchHaystack(flow)
+        }
+        updateFilteredCacheIncrementally(for: flow, wasPresent: existingIndex != nil)
+
+        if !evictedIDs.isEmpty {
+            onMutation?(.remove(ids: evictedIDs))
+        }
+        onMutation?(.upsert(flow))
+
         // 用户没有手动选中请求时，自动跟随筛选结果里最新的一条请求。
         if !hasUserSelectedFlow, let newest = newestVisibleFlow(), selectedFlowID != newest.id {
             applyAutoSelection(newest.id)
@@ -726,13 +1084,32 @@ public final class FlowStore: ObservableObject {
 
     public func toggleFavorite(id: UUID) {
         guard let index = flows.firstIndex(where: { $0.id == id }) else { return }
+        let wasFavorite = flows[index].isFavorite
         flows[index].isFavorite.toggle()
+        // 收藏开关只影响 favorites 计数，与 total/kind/error 无关。
+        incrementalStats = FlowStats(
+            total: incrementalStats.total,
+            http: incrementalStats.http,
+            https: incrementalStats.https,
+            websockets: incrementalStats.websockets,
+            tunnels: incrementalStats.tunnels,
+            errors: incrementalStats.errors,
+            favorites: incrementalStats.favorites + (wasFavorite ? -1 : 1)
+        )
+        if id == selectedFlowID { selectedFlowCache = nil; selectedFlowRevision &+= 1 }
+        if filter == .favorites {
+            invalidateFilteredCache()
+        }
     }
 
     public func setNote(id: UUID, note: String?) {
         guard let index = flows.firstIndex(where: { $0.id == id }) else { return }
         let trimmed = note?.trimmingCharacters(in: .whitespacesAndNewlines)
         flows[index].note = (trimmed?.isEmpty ?? true) ? nil : trimmed
+        if id == selectedFlowID {
+            selectedFlowCache = nil
+            selectedFlowRevision &+= 1
+        }
     }
 
     public func delete(id: UUID) {
@@ -743,7 +1120,31 @@ public final class FlowStore: ObservableObject {
     public func delete(ids: Set<UUID>) {
         guard !ids.isEmpty else { return }
         let previousSelected = selectedFlowID
-        flows.removeAll { ids.contains($0.id) }
+        var removed: [CaptureFlow] = []
+        removed.reserveCapacity(min(ids.count, flows.count))
+        flows.removeAll { flow in
+            guard ids.contains(flow.id) else { return false }
+            removed.append(flow)
+            return true
+        }
+        for flow in removed {
+            retainedBodyBytes -= Self.flowBodyBytes(flow)
+            removeFromHostIndex(flow)
+            applyStats(flow, delta: -1)
+        }
+        if let previousSelected, ids.contains(previousSelected) {
+            selectedFlowCache = nil; selectedFlowRevision &+= 1
+        }
+        if let cached = filteredCache {
+            filteredCache = cached.filter { !ids.contains($0.id) }
+        }
+        if let hays = searchHaystackCache {
+            var updatedHays = hays
+            for id in ids { updatedHays.removeValue(forKey: id) }
+            searchHaystackCache = updatedHays
+        }
+        newestUnfilteredFlow = nil
+        onMutation?(.remove(ids: ids))
         selectedFlowIDs.subtract(ids)
         if let anchor = selectionAnchorID, ids.contains(anchor) {
             selectionAnchorID = nil
@@ -771,6 +1172,19 @@ public final class FlowStore: ObservableObject {
 
     public func clear() {
         flows.removeAll()
+        hostPathCounts.removeAll()
+        endpointPathCounts.removeAll()
+        hostSectionCache.removeAll()
+        dirtyDomainHosts.removeAll()
+        appCounts.removeAll()
+        filteredCache = nil
+        searchHaystackCache = nil
+        newestUnfilteredFlow = nil
+        retainedBodyBytes = 0
+        incrementalStats = FlowStats(total: 0, http: 0, https: 0, websockets: 0, tunnels: 0, errors: 0, favorites: 0)
+        statsValid = true
+        selectedFlowCache = nil; selectedFlowRevision &+= 1
+        onMutation?(.reset)
         applyAutoSelection(nil)
         hasUserSelectedFlow = false
     }
@@ -784,16 +1198,4 @@ public final class FlowStore: ObservableObject {
         return ids.count
     }
 
-    private func groupCounts(_ key: (CaptureFlow) -> String?) -> [FlowGroup] {
-        var counts: [String: Int] = [:]
-        for flow in flows {
-            guard let name = key(flow), !name.isEmpty else { continue }
-            counts[name, default: 0] += 1
-        }
-        return counts.map { FlowGroup(name: $0.key, count: $0.value) }
-            .sorted { lhs, rhs in
-                if lhs.count != rhs.count { return lhs.count > rhs.count }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
-    }
 }

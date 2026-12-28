@@ -6,13 +6,16 @@ struct PayloadPresentation: Sendable {
     let formattedText: String
     let structuredValue: StructuredPayloadValue?
     let isJSON: Bool
+    /// 媒体/二进制正文：只展示十六进制摘要，不尝试 JSON / TreeView 解析。
+    let isBinary: Bool
+    let mediaKind: String?
 }
 
 final class PayloadPresentationCache: @unchecked Sendable {
     static let shared = PayloadPresentationCache()
 
     private let lock = NSLock()
-    private let maxEntries = 12
+    private let maxEntries = 24
     private var cache: [String: PayloadPresentation] = [:]
     private var order: [String] = []
     private var inFlight: [String: Task<PayloadPresentation, Never>] = [:]
@@ -63,14 +66,29 @@ final class PayloadPresentationCache: @unchecked Sendable {
             let type = contentType
             let newTask = Task.detached(priority: .userInitiated) {
                 let decoded = HTTPContentDecoder.decodedBody(raw, contentEncoding: encoding)
-                let formatted = HTTPDisplayFormatter.bodyDisplayText(body: decoded, contentType: type)
-                let structured = StructuredPayloadParser.parse(body: decoded, contentType: type)
-                let isJSON = JSONCodeFormatter.prettyPrintedIfValid(formatted) != nil
+                let mediaKind = HTTPBodyClassifier.mediaKind(contentType: type)
+                let isBinary = HTTPBodyClassifier.looksBinary(body: decoded, contentType: type)
+                let formatted: String
+                let structured: StructuredPayloadValue?
+                let isJSON: Bool
+                if isBinary {
+                    formatted = HTTPDisplayFormatter.hexDump(decoded.data, limit: 4_096)
+                    structured = nil
+                    isJSON = false
+                } else {
+                    formatted = HTTPDisplayFormatter.bodyDisplayText(body: decoded, contentType: type)
+                    structured = StructuredPayloadParser.parse(body: decoded, contentType: type)
+                    isJSON = formatted.hasPrefix("{") || formatted.hasPrefix("[")
+                        ? (JSONCodeFormatter.prettyPrintedIfValid(formatted) != nil)
+                        : false
+                }
                 return PayloadPresentation(
                     decodedBody: decoded,
                     formattedText: formatted,
                     structuredValue: structured,
-                    isJSON: isJSON
+                    isJSON: isJSON,
+                    isBinary: isBinary,
+                    mediaKind: mediaKind
                 )
             }
             inFlight[key] = newTask

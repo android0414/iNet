@@ -1932,7 +1932,7 @@ final class ProxySession: @unchecked Sendable {
         var remoteAddress = initialRemoteAddress
         var lastError: Error?
 
-        for attempt in 0..<3 {
+        for attempt in 0..<5 {
             if pendingFD == nil {
                 let info = try SocketSupport.connectWithPeerInfo(
                     host: host,
@@ -1964,8 +1964,8 @@ final class ProxySession: @unchecked Sendable {
                 } catch {
                     unmarkPendingFD(fd)
                     lastError = error
-                    if shouldRetryUpstreamTLS(error), attempt < 2 {
-                        usleep(25_000)
+                    if shouldRetryUpstreamTLS(error), attempt < 4 {
+                        usleep(30_000)
                         continue
                     }
                     throw error
@@ -1977,11 +1977,18 @@ final class ProxySession: @unchecked Sendable {
     }
 
     private func shouldRetryUpstreamTLS(_ error: Error) -> Bool {
-        if case TLSFailure.handshake(let status) = error, status == -50 {
+        // SecureTransport 在 macOS 上偶发在收到 ServerHello 后返回 -50 (errSecParam)，
+        // 换一条连接重新握手即可成功。
+        if case TLSFailure.handshake(let status) = error, status == -50 || status == errSSLWouldBlock {
             return true
         }
-        if let socketError = error as? SocketFailure, case .connectionClosed = socketError {
-            return true
+        if let socketError = error as? SocketFailure {
+            switch socketError {
+            case .connectionClosed, .timeout:
+                return true
+            default:
+                break
+            }
         }
         return false
     }

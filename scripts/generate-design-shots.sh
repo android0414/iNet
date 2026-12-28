@@ -63,6 +63,7 @@ shot request-body-treeview PACKETLENS_SNAPSHOT_SCOPE=detail PACKETLENS_SNAPSHOT_
 shot mcp-plugin PACKETLENS_SNAPSHOT_SCOPE=plugins PACKETLENS_SNAPSHOT_HEIGHT=1200
 shot mcp-guide PACKETLENS_SNAPSHOT_SCOPE=mcpGuide
 shot plugin-extension-guide PACKETLENS_SNAPSHOT_SCOPE=pluginExtensionGuide
+shot proxy-port PACKETLENS_SNAPSHOT_SCOPE=proxyPort
 
 # 设置 / 证书
 shot settings-appearance PACKETLENS_SNAPSHOT_SCOPE=settings

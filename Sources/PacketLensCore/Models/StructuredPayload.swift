@@ -98,7 +98,8 @@ public indirect enum StructuredPayloadValue: Equatable, Sendable {
 
 public enum StructuredPayloadParser {
     public static func parse(body: HTTPBody, contentType: String?) -> StructuredPayloadValue? {
-        guard let text = body.utf8Text else { return nil }
+        if HTTPBodyClassifier.isDefinitelyBinary(contentType: contentType) { return nil }
+        guard let text = body.decodedText(contentType: contentType) else { return nil }
         return parse(text: text, contentType: contentType)
     }
 

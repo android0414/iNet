@@ -25,7 +25,7 @@ struct TrafficWorkspaceView: View {
                 .fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(Theme.hairline).frame(height: 1)
 
-            if store.filteredFlows.isEmpty {
+            if store.filteredFlowCount == 0 {
                 emptyContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -67,7 +67,7 @@ struct TrafficWorkspaceView: View {
                         .foregroundStyle(Theme.textPrimary)
                         .lineLimit(1)
                         .truncationMode(.middle)
-                    Text("\(store.filteredFlows.count) / \(store.flows.count) 条记录" + (model.isCapturing ? " · 正在录制" : "") + (store.selectedFlowIDs.count > 1 ? " · 已选 \(store.selectedFlowIDs.count)" : ""))
+                    Text("\(store.filteredFlowCount) / \(store.flows.count) 条记录" + (model.isCapturing ? " · 正在录制" : "") + (store.selectedFlowIDs.count > 1 ? " · 已选 \(store.selectedFlowIDs.count)" : ""))
                         .font(.caption)
                         .foregroundStyle(Theme.textSecondary)
                         .lineLimit(1)

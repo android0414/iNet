@@ -13,9 +13,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.52-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.53-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-125%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · **English** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -55,7 +55,7 @@ iNet is a **local network debugging proxy for macOS developers**. In one native 
 | --- | --- | --- |
 | ![Plugins](docs/design/mcp-plugin.png) | ![MCP Guide](docs/design/mcp-guide.png) | ![Plugin Guide](docs/design/plugin-extension-guide.png) |
 
-All 35 screenshots live in [`docs/design/`](docs/design/).
+All 36 screenshots live in [`docs/design/`](docs/design/).
 
 ---
 
@@ -63,7 +63,7 @@ All 35 screenshots live in [`docs/design/`](docs/design/).
 
 ### Proxy & Capture
 
-- Local HTTP/HTTPS proxy; LAN listening `0.0.0.0:9090` by default, switchable to `127.0.0.1` or a custom port
+- Local HTTP/HTTPS proxy; LAN listening `0.0.0.0:9090` by default, switchable to `127.0.0.1` or a custom port (Tools → Change Proxy Port… supports live switching)
 - HTTPS MITM: generates PacketLens Root CA on first run, issues per-host certificates dynamically
 - Upstream TLS validates against the system trust chain — **certificate verification is never disabled**
 - HTTP/1.1 persistent connections with upstream connection reuse
@@ -145,11 +145,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Download the DMG (recommended)
 
-1. Download `iNet-0.3.52.dmg` from [`releases/0.3.52/`](releases/0.3.52/) (or use the same installer at the repository root)
+1. Download `iNet-0.3.53.dmg` from [`releases/0.3.53/`](releases/0.3.53/) (or use the same installer at the repository root)
 2. Open it and drag **iNet.app** into **Applications**
 3. If Gatekeeper blocks the first launch: **System Settings → Privacy & Security → Open Anyway**
 
-> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.52/iNet-0.3.52.dmg`.
+> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.53/iNet-0.3.53.dmg`.
 
 ### Build from source
 
@@ -160,7 +160,7 @@ git clone https://github.com/<your-org>/iNet.git
 cd iNet
 
 make build          # debug build
-make test           # run all tests (120)
+make test           # run all tests (125)
 make app            # build dist/iNet.app
 make dmg            # build dist/iNet-<version>.dmg
 ```
@@ -191,7 +191,7 @@ make dmg            # build dist/iNet-<version>.dmg
 | [Mobile Capture](docs/mobile-capture.md) | LAN capture, iOS / Android certificate setup and troubleshooting |
 | [Network Conditions](docs/network-conditions.md) | Throttling presets and custom parameters |
 | [Breakpoints](docs/breakpoints.md) | Breakpoint rules, window and actions |
-| [UI Screenshots](docs/design/) | 35 offscreen-rendered screenshots |
+| [UI Screenshots](docs/design/) | 36 offscreen-rendered screenshots |
 
 > Most detailed docs are written in Chinese; this page and the repository metadata are bilingual.
 
@@ -206,7 +206,7 @@ make dmg            # build dist/iNet-<version>.dmg
 | Networking | POSIX sockets, SecureTransport, hand-written HTTP/1.1 parser |
 | Concurrency | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Hand-rolled Streamable HTTP + JSON-RPC 2.0 server (no third-party dependencies) |
-| Tests | Swift Testing (120 tests / 19 suites) |
+| Tests | Swift Testing (125 tests / 20 suites) |
 
 Repository layout:
 
@@ -239,7 +239,7 @@ docs/                            # Docs and screenshots
 Issues and PRs are welcome!
 
 1. Fork the repo and create a feature branch
-2. Run `make test` before submitting (all 120 tests must pass)
+2. Run `make test` before submitting (all 125 tests must pass)
 3. If you change the UI, run `./scripts/generate-design-shots.sh` to refresh screenshots
 4. Open a PR describing the motivation and how it was verified
 

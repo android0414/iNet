@@ -249,9 +249,26 @@ final class AppModel: ObservableObject {
         }
         appearanceObservers = [themeObserver, activeObserver]
 
+        // MCP 快照改为增量同步：只在单条 upsert/删除时更新对应条目，
+        // 不再每条新请求都整表拷贝（大正文时尤其明显）。
+        flowStore.onMutation = { [weak captureSnapshots] mutation in
+            guard let captureSnapshots else { return }
+            switch mutation {
+            case .upsert(let flow):
+                captureSnapshots.upsert(flow)
+            case .remove(let ids):
+                captureSnapshots.remove(ids: ids)
+            case .reset:
+                captureSnapshots.removeAll()
+            }
+        }
+
         flowStore.$flows
             .sink { [weak self, weak captureSnapshots] flows in
-                captureSnapshots?.update(flows)
+                // 初始化时快照为空：同步一次全量；后续变化走 onMutation 增量。
+                if let captureSnapshots, captureSnapshots.snapshot().isEmpty, !flows.isEmpty {
+                    captureSnapshots.update(flows)
+                }
                 let count = flows.count
                 if self?.flowCount != count {
                     self?.flowCount = count
@@ -748,20 +765,7 @@ final class AppModel: ObservableObject {
         await waitForBootstrap()
 
         do {
-            let flowStore = store
-            let newEngine = ProxyEngine(
-                configuration: configuration,
-                certificateAuthority: certificateAuthority,
-                mappingStore: mappingStore,
-                mockStore: mockStore,
-                networkConditionStore: networkConditionStore,
-                breakpointController: breakpointController,
-                annotator: pluginManager
-            ) { flow in
-                Task { @MainActor in
-                    flowStore.upsert(flow)
-                }
-            }
+            let newEngine = makeProxyEngine()
             let port = try newEngine.start()
             engine = newEngine
             activePort = port
@@ -1053,6 +1057,99 @@ final class AppModel: ObservableObject {
 
     func openPluginCenter() {
         PanelWindowController.shared.presentPluginCenter(model: self)
+    }
+
+    func openProxyPort() {
+        PanelWindowController.shared.presentProxyPort(model: self)
+    }
+
+    /// 系统保留/低权限端口提示（< 1024）。
+    func isReservedPort(_ port: UInt16) -> Bool {
+        port > 0 && port < 1024
+    }
+
+    /// 应用新的代理端口：
+    /// - 抓包中：先停掉旧监听，写入端口并重启；若新端口占用则回滚旧端口并返回 false。
+    /// - 未抓包：只更新配置并持久化。
+    @discardableResult
+    func applyProxyPort(_ port: UInt16) -> Bool {
+        let previousPort = configuration.port
+        guard port > 0, port != previousPort else { return true }
+        guard !isStarting else {
+            lastError = "代理正在启动，请稍后再修改端口。"
+            return false
+        }
+
+        let wasCapturing = isCapturing
+        let systemProxyWasEnabled = systemProxyEnabled || systemProxyConfiguredByApp
+        if wasCapturing {
+            stopEngineOnly()
+        }
+        configuration.port = port
+
+        guard wasCapturing else {
+            if systemProxyWasEnabled {
+                // 未运行时不应该有系统代理，但保持幂等：尝试把旧端口的系统代理关闭。
+                Task { await disableSystemProxyQuietly() }
+            }
+            statusMessage = "代理端口已改为 \(port)，开始抓包后生效"
+            return true
+        }
+
+        do {
+            let newEngine = makeProxyEngine()
+            let boundPort = try newEngine.start()
+            engine = newEngine
+            activePort = boundPort
+            isCapturing = true
+            refreshLANAddresses()
+            statusMessage = "代理端口已改为 \(boundPort)"
+            if systemProxyWasEnabled {
+                Task {
+                    await disableSystemProxyQuietly(port: previousPort)
+                    await refreshSystemProxyStatus()
+                    enableSystemProxy()
+                }
+            }
+            return true
+        } catch {
+            // 新端口不可用：回滚到旧端口并恢复监听。
+            configuration.port = previousPort
+            let fallbackEngine = makeProxyEngine()
+            if let fallbackPort = try? fallbackEngine.start() {
+                engine = fallbackEngine
+                activePort = fallbackPort
+                isCapturing = true
+            }
+            let message: String
+            if error.localizedDescription.localizedCaseInsensitiveContains("address already in use")
+                || error.localizedDescription.contains("48") {
+                message = "端口 \(port) 已被占用，已恢复为 \(previousPort)。"
+            } else {
+                message = "无法使用端口 \(port)：\(error.localizedDescription)"
+            }
+            lastError = message
+            refreshLANAddresses()
+            return false
+        }
+    }
+
+    /// 创建代理引擎，供 startCapture 与端口热切换复用。
+    private func makeProxyEngine() -> ProxyEngine {
+        let flowStore = store
+        return ProxyEngine(
+            configuration: configuration,
+            certificateAuthority: certificateAuthority,
+            mappingStore: mappingStore,
+            mockStore: mockStore,
+            networkConditionStore: networkConditionStore,
+            breakpointController: breakpointController,
+            annotator: pluginManager
+        ) { flow in
+            Task { @MainActor in
+                flowStore.upsert(flow)
+            }
+        }
     }
 
     func openMCPGuide() {
@@ -1563,8 +1660,11 @@ final class AppModel: ObservableObject {
     }
 
     private func disableSystemProxyQuietly() async {
+        await disableSystemProxyQuietly(port: currentProxyPort)
+    }
+
+    private func disableSystemProxyQuietly(port: UInt16) async {
         let host = localProxyHost
-        let port = currentProxyPort
         try? await Task.detached(priority: .utility) {
             try SystemProxyManager.setEnabled(false, host: host, port: port)
         }.value

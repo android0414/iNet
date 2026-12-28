@@ -15,9 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.52-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.53-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-125%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · **Deutsch** · [Français](./README.fr.md)
 
@@ -57,7 +57,7 @@ iNet ist ein **lokaler Netzwerk-Debugging-Proxy für macOS-Entwickler**. In eine
 | --- | --- | --- |
 | ![Plugins](docs/design/mcp-plugin.png) | ![MCP Guide](docs/design/mcp-guide.png) | ![Plugin Guide](docs/design/plugin-extension-guide.png) |
 
-Alle 35 Screenshots finden Sie in [`docs/design/`](docs/design/).
+Alle 36 Screenshots finden Sie in [`docs/design/`](docs/design/).
 
 ---
 
@@ -65,7 +65,7 @@ Alle 35 Screenshots finden Sie in [`docs/design/`](docs/design/).
 
 ### Proxy und Erfassung
 
-- Lokaler HTTP/HTTPS-Proxy, standardmäßig LAN-Listener `0.0.0.0:9090`, umschaltbar auf `127.0.0.1` oder eigenen Port
+- Lokaler HTTP/HTTPS-Proxy, standardmäßig LAN-Listener `0.0.0.0:9090`, umschaltbar auf `127.0.0.1` oder eigenen Port (Werkzeuge → Proxy-Port ändern… Live-Umschaltung)
 - HTTPS-MITM：erzeugt beim ersten Start die PacketLens Root CA und stellt pro CONNECT-Host dynamisch ein Host-Zertifikat aus
 - Upstream-TLS prüft gegen den System-Vertrauensspeicher (**Serverzertifikatsprüfung wird nie deaktiviert**)
 - HTTP/1.1-Persistentverbindungen mit Wiederverwendung der Upstream-Verbindung
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG herunterladen (empfohlen)
 
-1. `iNet-0.3.52.dmg` aus [`releases/0.3.52/`](releases/0.3.52/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
+1. `iNet-0.3.53.dmg` aus [`releases/0.3.53/`](releases/0.3.53/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
 2. Öffnen und **iNet.app** in **Applications** ziehen
 3. Falls Gatekeeper den ersten Start blockiert：**Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen**
 
@@ -160,7 +160,7 @@ git clone https://github.com/android0414/iNet.git
 cd iNet
 
 make build          # Debug-Build
-make test           # alle Tests (120)
+make test           # alle Tests (125)
 make app            # dist/iNet.app erzeugen
 make dmg            # dist/iNet-<version>.dmg erzeugen
 ```
@@ -191,7 +191,7 @@ make dmg            # dist/iNet-<version>.dmg erzeugen
 | [Smartphone-Erfassung](docs/mobile-capture.md) | LAN-Erfassung, Zertifikatseinrichtung für iOS/Android und Fehlerbehebung |
 | [Netzwerkbedingungen](docs/network-conditions.md) | Drosselungs-Presets und eigene Parameter |
 | [Breakpoints](docs/breakpoints.md) | Regeln, Fenster und Aktionen |
-| [UI-Screenshots](docs/design/) | 35 offscreen gerenderte Screenshots |
+| [UI-Screenshots](docs/design/) | 36 offscreen gerenderte Screenshots |
 
 > Die ausführlichen Dokumente sind überwiegend auf Chinesisch verfasst; diese Seite und die Repository-Metadaten sind mehrsprachig.
 
@@ -206,7 +206,7 @@ make dmg            # dist/iNet-<version>.dmg erzeugen
 | Netzwerk | POSIX-Sockets, SecureTransport, eigener HTTP/1.1-Parser |
 | Nebenläufigkeit | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Eigener Streamable-HTTP- und JSON-RPC-2.0-Server (ohne Fremdbibliotheken) |
-| Tests | Swift Testing (120 Tests / 19 Suites) |
+| Tests | Swift Testing (125 Tests / 20 Suites) |
 
 Repository-Struktur:
 
@@ -239,7 +239,7 @@ docs/                            # Dokumente und Screenshots
 Issues und Pull Requests sind willkommen!
 
 1. Repository forken und Feature-Branch anlegen
-2. Vor dem Einreichen `make test` ausführen (alle 120 Tests müssen bestehen)
+2. Vor dem Einreichen `make test` ausführen (alle 125 Tests müssen bestehen)
 3. Bei UI-Änderungen `./scripts/generate-design-shots.sh` ausführen
 4. PR mit Motivation und Verifikation beschreiben
 

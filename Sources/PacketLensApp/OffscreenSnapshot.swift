@@ -183,6 +183,8 @@ enum OffscreenSnapshot {
             size = NSSize(width: 860, height: 680)
         } else if scope == "pluginExtensionGuide" {
             size = NSSize(width: 860, height: 640)
+        } else if scope == "proxyPort" {
+            size = NSSize(width: 600, height: 560)
         } else if scope == "networkConditions" {
             size = NSSize(width: 920, height: 560)
         } else if scope == "networkConditionEditor" {
@@ -211,6 +213,12 @@ enum OffscreenSnapshot {
         if let rawHeight = ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_HEIGHT"],
            let height = Double(rawHeight), height > 0 {
             size = NSSize(width: size.width, height: height)
+        }
+        if scope == "proxyPort" {
+            model.lanAddresses = [
+                LANAddress(interfaceName: "en0", address: "192.0.2.10"),
+                LANAddress(interfaceName: "en1", address: "198.51.100.24")
+            ]
         }
         if scope == "settings" || scope == "certificate" || scope == "traffic" || scope == "trafficNarrow" || scope == "sidebar" || scope == "detail" || withChrome {
             model.setLANAccessEnabled(true)
@@ -320,6 +328,12 @@ enum OffscreenSnapshot {
         } else if scope == "pluginExtensionGuide" {
             root = AnyView(
                 PluginExtensionGuideView()
+                    .environmentObject(model)
+                    .frame(width: size.width, height: size.height)
+            )
+        } else if scope == "proxyPort" {
+            root = AnyView(
+                ProxyPortView()
                     .environmentObject(model)
                     .frame(width: size.width, height: size.height)
             )

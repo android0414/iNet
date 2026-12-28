@@ -58,7 +58,7 @@ struct SidebarView: View {
         .background(Theme.sidebarBackground)
         .onAppear {
             if ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_EXPAND_DOMAINS"] == "1" {
-                expandedDomainHosts.formUnion(store.flows.map(\.host))
+                expandedDomainHosts.formUnion(store.domainSections.map(\.host))
             }
         }
         .onChange(of: pinnedCollapseSignature) { _, _ in
@@ -96,6 +96,8 @@ struct SidebarView: View {
     }
 
     private var pinnedSections: [PinnedHostSection] {
+        // 固定区树直接读取 FlowStore 的增量 endpoint 路径计数，不再遍历全部流量；
+        // 只有流量条数/固定项变化才重建，且重建代价与固定域名数相关，与总流量无关。
         let key = [
             String(store.flowsRevision),
             model.pinnedHosts.joined(separator: "\u{1F}"),
@@ -105,10 +107,11 @@ struct SidebarView: View {
             return pinnedCache.pinnedSections
         }
         let sections = PinnedURLTree.build(
-            flows: store.flows,
             pinnedHosts: model.pinnedHosts,
             pinnedURLs: model.pinnedURLs
-        )
+        ) { endpointKey in
+            store.pathCounts(forEndpointKey: endpointKey)
+        }
         pinnedCache.pinnedKey = key
         pinnedCache.pinnedSections = sections
         pinnedCache.foldableKeys = sections.flatMap { section in

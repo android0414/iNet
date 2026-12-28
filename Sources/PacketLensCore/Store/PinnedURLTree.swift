@@ -105,6 +105,30 @@ public struct SidebarHostSection: Identifiable, Equatable, Sendable {
 }
 
 public enum PinnedURLTree {
+    /// 解析固定 URL 的 endpointKey（host[:port]），供界面层按域名缓存固定树时使用。
+    public static func endpointKey(forPinnedURL raw: String) -> String? {
+        parsePinnedURL(raw)?.endpointKey
+    }
+
+    /// 从已聚合的「路径 → 计数」构建单个域名的侧栏路径树节点（增量域名树使用）。
+    public static func buildHostSection(host: String, pathCounts: [String: Int]) -> SidebarHostSection {
+        var builders: [String: BuilderNode] = [:]
+        var total = 0
+        for (path, count) in pathCounts where count > 0 {
+            insert(path: path, directCount: count, isPinned: false, into: &builders)
+            total += count
+        }
+        let nodes = builders.values
+            .map { $0.makeNode() }
+            .sorted { compareNodes($0, $1) }
+        return SidebarHostSection(
+            host: host,
+            displayHost: displayHost(for: host),
+            totalCount: total,
+            pathNodes: nodes
+        )
+    }
+
     public static func buildDomainSections(flows: [CaptureFlow]) -> [SidebarHostSection] {
         // 按 host 聚合后先对路径去重计数，再插入前缀树：
         // 同一接口被反复请求时，节点插入次数从「流量条数」降到「不同路径数」。
@@ -225,6 +249,88 @@ public enum PinnedURLTree {
                 pathNodes: nodes,
                 urlEntries: urlEntries,
                 totalCount: includedFlows.count
+            )
+        }
+    }
+
+    /// 基于增量维护的「路径 → 计数」构建固定区树，无需每次遍历全量流量。
+    public static func build(
+        pinnedHosts: [String],
+        pinnedURLs: [String],
+        pathCountsProvider: (String) -> [String: Int]
+    ) -> [PinnedHostSection] {
+        var endpointOrder: [String] = []
+        var seenEndpoints = Set<String>()
+        for host in pinnedHosts where !host.isEmpty && seenEndpoints.insert(host).inserted {
+            endpointOrder.append(host)
+        }
+
+        var pinnedByEndpoint: [String: [PinnedURLParts]] = [:]
+        for rawURL in pinnedURLs {
+            guard let parts = parsePinnedURL(rawURL) else { continue }
+            pinnedByEndpoint[parts.endpointKey, default: []].append(parts)
+            if seenEndpoints.insert(parts.endpointKey).inserted {
+                endpointOrder.append(parts.endpointKey)
+            }
+        }
+
+        let pinnedHostSet = Set(pinnedHosts)
+
+        return endpointOrder.map { endpointKey in
+            let parts = pinnedByEndpoint[endpointKey] ?? []
+            let pinnedPaths = Set(parts.map(\.path))
+            let hostPinned = pinnedHostSet.contains(endpointKey)
+            let allCounts = pathCountsProvider(endpointKey)
+            let includedCounts: [String: Int]
+            if hostPinned {
+                includedCounts = allCounts
+            } else {
+                var filtered: [String: Int] = [:]
+                for (path, count) in allCounts {
+                    let normalized = normalizedPath(path)
+                    if pinnedPaths.contains(where: { pinnedPath in
+                        normalized == pinnedPath || normalized.hasPrefix(pinnedPath == "/" ? "/" : pinnedPath + "/")
+                    }) {
+                        filtered[normalized, default: 0] += count
+                    }
+                }
+                includedCounts = filtered
+            }
+
+            var builders: [String: BuilderNode] = [:]
+            var totalCount = 0
+            for (path, count) in includedCounts where count > 0 {
+                insert(path: path, directCount: count, isPinned: false, into: &builders)
+                totalCount += count
+            }
+            for path in pinnedPaths {
+                insert(path: path, directCount: 0, isPinned: true, into: &builders)
+            }
+
+            let nodes = builders.values
+                .map { $0.makeNode() }
+                .sorted { compareNodes($0, $1) }
+            let urlEntries = parts.map { part -> PinnedURLEntry in
+                let node = findNode(path: part.path, in: builders)
+                let built = node?.makeNode()
+                let children = built?.children ?? []
+                let count = built?.subtreeCount ?? 0
+                return PinnedURLEntry(
+                    id: "\(endpointKey)|\(part.path)",
+                    endpointKey: endpointKey,
+                    fullPath: part.path,
+                    displayTitle: "\(endpointKey)\(part.path)",
+                    children: children,
+                    totalCount: count
+                )
+            }
+            return PinnedHostSection(
+                endpointKey: endpointKey,
+                isHostPinned: hostPinned,
+                pinnedPaths: pinnedPaths,
+                pathNodes: nodes,
+                urlEntries: urlEntries,
+                totalCount: totalCount
             )
         }
     }

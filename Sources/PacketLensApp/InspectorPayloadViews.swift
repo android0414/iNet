@@ -291,6 +291,21 @@ struct InspectorTreeView: View {
                             )
                         }
                     }
+                } else if presentation.isBinary {
+                    VStack(alignment: .leading, spacing: 8) {
+                        bodyTags(decodedBody: presentation.decodedBody)
+                        HStack(spacing: 7) {
+                            Image(systemName: "info.circle")
+                                .foregroundStyle(Theme.orange)
+                            Text("\(presentation.mediaKind ?? "二进制")正文不支持 TreeView，可在 Body 页签查看十六进制预览。")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                        }
+                    }
+                    .padding(8)
+                    .background(Theme.subtleFill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 } else if let structuredValue = presentation.structuredValue {
                     let result = StructuredTreeRowsBuilder.build(
                         from: structuredValue,

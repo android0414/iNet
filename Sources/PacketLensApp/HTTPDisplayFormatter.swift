@@ -28,8 +28,8 @@ enum HTTPDisplayFormatter {
 
     /// 解析表单请求体（`application/x-www-form-urlencoded` 或 `multipart/form-data`）为键值对。
     static func formRows(_ flow: CaptureFlow, masked: Bool) -> [KeyValuePair] {
-        guard let text = flow.request.body.utf8Text, !text.isEmpty else { return [] }
         let contentType = flow.request.headers.firstValue(named: "Content-Type")
+        guard let text = flow.request.body.decodedText(contentType: contentType), !text.isEmpty else { return [] }
         return formRows(text: text, contentType: contentType, masked: masked)
     }
 
@@ -54,7 +54,10 @@ enum HTTPDisplayFormatter {
 
     static func bodyDisplayText(body: HTTPBody, contentType: String?) -> String {
         guard !body.isEmpty else { return "" }
-        guard let text = body.utf8Text else {
+        if HTTPBodyClassifier.isDefinitelyBinary(contentType: contentType) {
+            return hexDump(body.data)
+        }
+        guard let text = body.decodedText(contentType: contentType) else {
             return hexDump(body.data)
         }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -89,8 +92,11 @@ enum HTTPDisplayFormatter {
         return text
     }
 
-    static func rawBodyText(from body: HTTPBody) -> String {
-        if let text = body.utf8Text {
+    static func rawBodyText(from body: HTTPBody, contentType: String? = nil) -> String {
+        if HTTPBodyClassifier.isDefinitelyBinary(contentType: contentType) {
+            return hexDump(body.data)
+        }
+        if let text = body.decodedText(contentType: contentType) {
             return text
         }
         return hexDump(body.data)
@@ -120,10 +126,11 @@ enum HTTPDisplayFormatter {
         guard let response = flow.response else {
             return flow.errorMessage ?? "等待响应…"
         }
-        let body = bodyDisplayText(
-            body: response.body,
-            contentType: response.headers.firstValue(named: "Content-Type")
-        )
+        let contentType = response.headers.firstValue(named: "Content-Type")
+        // 媒体/二进制响应在「复制原始响应」时只输出十六进制摘要，避免对大正文做 JSON/文本解析。
+        let body = HTTPBodyClassifier.isDefinitelyBinary(contentType: contentType)
+            ? hexDump(response.body.data, limit: 4_096)
+            : bodyDisplayText(body: response.body, contentType: contentType)
         return rawResponseText(for: flow, masked: masked, formattedBody: body)
     }
 
@@ -139,19 +146,34 @@ enum HTTPDisplayFormatter {
         return lines.joined(separator: "\r\n") + "\r\n\r\n" + formattedBody
     }
 
+    private static let hexByteTable: [String] = (0..<256).map { String(format: "%02X", $0) }
+
     static func hexDump(_ data: Data, limit: Int = 2_048) -> String {
-        let bytes = Array(data.prefix(limit))
-        guard !bytes.isEmpty else { return "" }
-        let lines = stride(from: 0, to: bytes.count, by: 16).map { offset in
-            let slice = bytes[offset..<min(offset + 16, bytes.count)]
-            let hex = slice.map { String(format: "%02X", $0) }.joined(separator: " ")
-            let ascii = slice.map { byte -> String in
-                (32...126).contains(byte) ? String(Character(UnicodeScalar(byte))) : "."
-            }.joined()
-            let offsetText = String(format: "%06X", UInt32(offset))
-            return "\(offsetText)  \(hex.padding(toLength: 47, withPad: " ", startingAt: 0))  \(ascii)"
+        guard !data.isEmpty, limit > 0 else { return "" }
+        let count = min(data.count, limit)
+        var lines: [String] = []
+        lines.reserveCapacity((count + 15) / 16)
+        data.withUnsafeBytes { raw in
+            let bytes = raw.bindMemory(to: UInt8.self)
+            var offset = 0
+            while offset < count {
+                let end = min(offset + 16, count)
+                var hex = ""
+                var ascii = ""
+                hex.reserveCapacity(48)
+                ascii.reserveCapacity(16)
+                for index in offset..<end {
+                    let byte = bytes[index]
+                    hex += hexByteTable[Int(byte)]
+                    if index < end - 1 { hex += " " }
+                    ascii.append((32...126).contains(byte) ? Character(UnicodeScalar(byte)) : ".")
+                }
+                let offsetText = String(format: "%06X", UInt32(offset))
+                lines.append("\(offsetText)  \(hex.padding(toLength: 47, withPad: " ", startingAt: 0))  \(ascii)")
+                offset = end
+            }
         }
-        let suffix = data.count > limit ? "\n\n… 仅显示前 \(limit) 字节，共 \(data.count) 字节" : ""
+        let suffix = data.count > count ? "\n\n… 仅显示前 \(count) 字节，共 \(data.count) 字节" : ""
         return lines.joined(separator: "\n") + suffix
     }
 

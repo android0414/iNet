@@ -4,14 +4,72 @@ import Foundation
 public final class CaptureFlowSnapshotStore: @unchecked Sendable {
     private let lock = NSLock()
     private var flows: [CaptureFlow]
+    /// 增量索引：id → 数组下标。写路径只更新受影响的条目，
+    /// 同时让 `snapshot()` 返回的数组与原数组共享存储（写时复制），避免每次新请求都整表拷贝。
+    private var indexByID: [UUID: Int] = [:]
 
     public init(flows: [CaptureFlow] = []) {
         self.flows = flows
+        for (index, flow) in flows.enumerated() {
+            indexByID[flow.id] = index
+        }
     }
 
     public func update(_ flows: [CaptureFlow]) {
         lock.lock()
         self.flows = flows
+        indexByID.removeAll(keepingCapacity: true)
+        indexByID.reserveCapacity(flows.count)
+        for (index, flow) in flows.enumerated() {
+            indexByID[flow.id] = index
+        }
+        lock.unlock()
+    }
+
+    /// 增量写入：只替换或追加一条记录，不做整表重建。
+    public func upsert(_ flow: CaptureFlow) {
+        lock.lock()
+        if let index = indexByID[flow.id] {
+            flows[index] = flow
+        } else {
+            indexByID[flow.id] = flows.count
+            flows.append(flow)
+        }
+        lock.unlock()
+    }
+
+    /// 批量移除指定 ID 的记录；若数量很少，优先原地删除以保留共享存储。
+    public func remove(ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        lock.lock()
+        if ids.count <= 32 {
+            var removed = 0
+            for (index, flow) in flows.enumerated().reversed() where ids.contains(flow.id) {
+                flows.remove(at: index)
+                removed += 1
+            }
+            if removed > 0 {
+                indexByID.removeAll(keepingCapacity: true)
+                indexByID.reserveCapacity(flows.count)
+                for (index, flow) in flows.enumerated() {
+                    indexByID[flow.id] = index
+                }
+            }
+        } else {
+            flows.removeAll { ids.contains($0.id) }
+            indexByID.removeAll(keepingCapacity: true)
+            indexByID.reserveCapacity(flows.count)
+            for (index, flow) in flows.enumerated() {
+                indexByID[flow.id] = index
+            }
+        }
+        lock.unlock()
+    }
+
+    public func removeAll() {
+        lock.lock()
+        flows.removeAll()
+        indexByID.removeAll()
         lock.unlock()
     }
 

@@ -327,3 +327,133 @@ struct FlowSortOrderTests {
         #expect(store.filteredFlows.map(\.sequence) == [1, 3, 2])
     }
 }
+
+@MainActor
+@Suite("Incremental capture indexes")
+struct IncrementalCaptureIndexTests {
+    private func makeFlow(
+        sequence: Int,
+        host: String = "api.example.com",
+        path: String = "/v1/items",
+        kind: CaptureKind = .https,
+        status: Int? = 200,
+        app: String? = nil,
+        body: Data? = nil
+    ) -> CaptureFlow {
+        var flow = CaptureFlow(
+            sequence: sequence,
+            durationMs: 30,
+            kind: kind,
+            scheme: kind == .http ? "http" : "https",
+            host: host,
+            port: kind == .http ? 80 : 443,
+            method: "GET",
+            path: path,
+            statusCode: status,
+            clientAppName: app
+        )
+        if let body {
+            flow.response = HTTPResponseSnapshot(
+                headers: [HTTPHeader(name: "Content-Type", value: "video/mp4")],
+                body: HTTPBody(data: body)
+            )
+        }
+        return flow
+    }
+
+    @Test func statsAndDomainIndexesTrackUpsertDeleteAndFavorite() {
+        let store = FlowStore(maxFlows: 10)
+        let a = makeFlow(sequence: 1, host: "a.example.com", path: "/a", kind: .http, app: "DemoApp")
+        let b = makeFlow(sequence: 2, host: "b.example.com", path: "/b", kind: .tunnel, status: 500, app: "DemoApp")
+        store.upsert(a)
+        store.upsert(b)
+
+        #expect(store.stats.total == 2)
+        #expect(store.stats.http == 1)
+        #expect(store.stats.tunnels == 1)
+        #expect(store.stats.errors == 1)
+        #expect(store.domainGroups.first(where: { $0.name == "a.example.com" })?.count == 1)
+        #expect(store.appGroups.first(where: { $0.name == "DemoApp" })?.count == 2)
+        #expect(store.domainSections.count == 2)
+
+        store.toggleFavorite(id: a.id)
+        #expect(store.stats.favorites == 1)
+        store.toggleFavorite(id: a.id)
+        #expect(store.stats.favorites == 0)
+
+        store.delete(id: a.id)
+        #expect(store.stats.total == 1)
+        #expect(store.domainGroups.contains(where: { $0.name == "a.example.com" }) == false)
+        #expect(store.appGroups.first(where: { $0.name == "DemoApp" })?.count == 1)
+        #expect(store.domainSections.count == 1)
+
+        store.clear()
+        #expect(store.stats.total == 0)
+        #expect(store.domainSections.isEmpty)
+        #expect(store.appGroups.isEmpty)
+    }
+
+    @Test func incrementalFilterCacheMatchesFullRecomputation() {
+        let store = FlowStore(maxFlows: 100)
+        store.selectedDomain = "a.example.com"
+        let a1 = makeFlow(sequence: 1, host: "a.example.com", path: "/v1/one")
+        store.upsert(a1)
+        #expect(store.filteredFlows.map(\.id) == [a1.id])
+
+        let b1 = makeFlow(sequence: 2, host: "b.example.com", path: "/v1/two")
+        store.upsert(b1)
+        // 不匹配当前域名筛选：结果不应包含 b1
+        #expect(store.filteredFlows.map(\.id) == [a1.id])
+
+        let a2 = makeFlow(sequence: 3, host: "a.example.com", path: "/v1/three")
+        store.upsert(a2)
+        #expect(store.filteredFlows.map(\.sequence) == [3, 1])
+
+        store.selectedDomain = nil
+        #expect(store.filteredFlows.map(\.sequence) == [3, 2, 1])
+
+        store.searchText = "three"
+        #expect(store.filteredFlows.map(\.sequence) == [3])
+    }
+
+    @Test func searchHaystackRefreshesWhenFlowUpdated() {
+        let store = FlowStore(maxFlows: 20)
+        var flow = makeFlow(sequence: 1, host: "api.example.com", path: "/v1/alpha")
+        store.upsert(flow)
+        store.searchText = "alpha"
+        #expect(store.filteredFlows.count == 1)
+        store.searchText = "beta"
+        #expect(store.filteredFlows.isEmpty)
+
+        flow.path = "/v1/beta"
+        store.upsert(flow)
+        #expect(store.filteredFlows.map(\.id) == [flow.id])
+    }
+
+    @Test func bodyBudgetShrinksOldestBodies() {
+        let store = FlowStore(maxFlows: 100, maxBodyMemoryBytes: 1_024 * 1_024)
+        let big = Data(repeating: 0x42, count: 300 * 1_024)
+        for i in 1...10 {
+            store.upsert(makeFlow(sequence: i, path: "/v1/video/\(i)", body: big))
+        }
+        let total = store.flows.reduce(0) { $0 + ($1.response?.body.data.count ?? 0) }
+        #expect(total <= 1_024 * 1_024)
+        #expect(store.flows.count == 10)
+        #expect(store.flows.last?.response?.body.byteCount == big.count)
+    }
+
+    @Test func binaryClassificationSkipsParsing() throws {
+        #expect(HTTPBodyClassifier.mediaKind(contentType: "video/mp4") == "视频")
+        #expect(HTTPBodyClassifier.mediaKind(contentType: "image/png") == "图片")
+        #expect(HTTPBodyClassifier.mediaKind(contentType: "image/svg+xml") == nil)
+        #expect(HTTPBodyClassifier.isDefinitelyText(contentType: "application/json; charset=utf-8"))
+
+        let binary = HTTPBody(data: Data([0xFF, 0xD8, 0xFF, 0x00, 0x10]))
+        #expect(binary.decodedText(contentType: "video/mp4") == nil)
+        #expect(StructuredPayloadParser.parse(body: binary, contentType: "video/mp4") == nil)
+
+        let json = HTTPBody(data: Data("{\"ok\":true}".utf8))
+        let parsed = try #require(StructuredPayloadParser.parse(body: json, contentType: "application/json"))
+        #expect(parsed.summary.contains("Object"))
+    }
+}

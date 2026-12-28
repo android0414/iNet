@@ -937,6 +937,9 @@ private struct InspectorBodyContentView: View {
                 if let contentType, !contentType.isEmpty {
                     tag(contentType, color: Theme.textSecondary)
                 }
+                if presentation.isBinary {
+                    tag(presentation.mediaKind ?? "二进制", color: Theme.orange)
+                }
                 if let contentEncoding, !contentEncoding.isEmpty, presentation.decodedBody.data != rawBody.data {
                     tag("\(contentEncoding) 已解压", color: Theme.green)
                 }
@@ -950,7 +953,32 @@ private struct InspectorBodyContentView: View {
                 CopyIconButton(value: copyValue)
             }
 
-            if presentation.isJSON {
+            if presentation.isBinary {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "film.stack")
+                            .foregroundStyle(Theme.orange)
+                        Text("\(presentation.mediaKind ?? "二进制")正文不参与文本/JSON 解析，以下为十六进制预览（前 4 KB）。")
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Theme.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                    InspectorFilterField(
+                        text: $filterText,
+                        placeholder: "筛选十六进制内容",
+                        matchCount: plainText.matchCount
+                    )
+                    InspectorTextView(
+                        text: plainText.text,
+                        placeholder: plainText.trimmedQuery.isEmpty ? emptyText : "没有匹配的内容"
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else if presentation.isJSON {
                 JSONCodeEditorView(
                     text: Binding(
                         get: { presentation.formattedText },
