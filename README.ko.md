@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.50-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG 다운로드(권장)
 
-1. [`releases/0.3.49/`](releases/0.3.49/)에서 `iNet-0.3.49.dmg` 다운로드(저장소 루트의 동일 설치 파일도 사용 가능)
+1. [`releases/0.3.50/`](releases/0.3.50/)에서 `iNet-0.3.50.dmg` 다운로드(저장소 루트의 동일 설치 파일도 사용 가능)
 2. 열고 **iNet.app**을 **Applications**로 드래그
 3. 첫 실행이 Gatekeeper에 차단되면：**시스템 설정 → 개인정보 보호 및 보안 → 확인 없이 열기**
 

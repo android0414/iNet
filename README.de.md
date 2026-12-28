@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.50-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG herunterladen (empfohlen)
 
-1. `iNet-0.3.49.dmg` aus [`releases/0.3.49/`](releases/0.3.49/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
+1. `iNet-0.3.50.dmg` aus [`releases/0.3.50/`](releases/0.3.50/) herunterladen (oder denselben Installer im Repository-Stamm verwenden)
 2. Öffnen und **iNet.app** in **Applications** ziehen
 3. Falls Gatekeeper den ersten Start blockiert：**Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen**
 

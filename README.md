@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.50-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -147,11 +147,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### 下载 DMG（推荐）
 
-1. 从 [`releases/0.3.49/`](releases/0.3.49/) 下载 `iNet-0.3.49.dmg`（或使用仓库根目录的同一安装包）
+1. 从 [`releases/0.3.50/`](releases/0.3.50/) 下载 `iNet-0.3.50.dmg`（或使用仓库根目录的同一安装包）
 2. 双击打开，把 **iNet.app** 拖入 **Applications**
 3. 首次运行若被 Gatekeeper 拦截：**系统设置 → 隐私与安全性 → 仍要打开**
 
-> 历史版本安装包按版本号归档在 [`releases/`](releases/) 目录，例如 `releases/0.3.49/iNet-0.3.49.dmg`。
+> 历史版本安装包按版本号归档在 [`releases/`](releases/) 目录，例如 `releases/0.3.50/iNet-0.3.50.dmg`。
 
 ### 从源码构建
 

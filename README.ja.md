@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.49-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.50-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -147,7 +147,7 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### DMG をダウンロード（推奨）
 
-1. [`releases/0.3.49/`](releases/0.3.49/) から `iNet-0.3.49.dmg` をダウンロード（リポジトリ直下の同一インストーラーも利用可能）
+1. [`releases/0.3.50/`](releases/0.3.50/) から `iNet-0.3.50.dmg` をダウンロード（リポジトリ直下の同一インストーラーも利用可能）
 2. 開いて **iNet.app** を **Applications** にドラッグ
 3. 初回起動が Gatekeeper にブロックされた場合：**システム設定 → プライバシーとセキュリティ → このまま開く**
 

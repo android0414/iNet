@@ -9,6 +9,7 @@ import SwiftUI
 enum PacketLensLauncher {
     @MainActor
     static func main() {
+        ScrollBarStyler.install()
         if let path = ProcessInfo.processInfo.environment["PACKETLENS_OFFSCREEN_SNAPSHOT_PATH"], !path.isEmpty {
             OffscreenSnapshot.render(to: path)
             return
