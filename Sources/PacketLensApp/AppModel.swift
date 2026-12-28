@@ -90,6 +90,9 @@ final class AppModel: ObservableObject {
     @Published var pendingBreakpoints: [BreakpointPendingItem] = []
     @Published var resolvedBreakpoints: [BreakpointResolvedRecord] = []
     @Published var maskSensitiveData = true
+    /// 流量条数镜像：RootView / 工具栏不是直接观察 FlowStore 的，
+    /// 需要这个 @Published 值来驱动清理按钮可用态与计数刷新。
+    @Published private(set) var flowCount: Int = 0
 
     @Published var certificateTrusted = false
     @Published var certificateFingerprint = ""
@@ -97,8 +100,15 @@ final class AppModel: ObservableObject {
     @Published var systemProxyEnabled = false
     @Published var systemProxyBusy = false
     @Published var lanAddresses: [LANAddress] = []
-    @Published var pinnedHosts: [String] = []
-    @Published var pinnedURLs: [String] = []
+    @Published var pinnedHosts: [String] = [] {
+        didSet { pinnedHostSet = Set(pinnedHosts) }
+    }
+    @Published var pinnedURLs: [String] = [] {
+        didSet { pinnedURLSet = Set(pinnedURLs) }
+    }
+    /// 供列表逐行判断固定状态使用的集合索引，避免每行 O(n) 数组查找。
+    private var pinnedHostSet: Set<String> = []
+    private var pinnedURLSet: Set<String> = []
     @Published var appearance: AppAppearance = .dark {
         didSet {
             guard appearance != oldValue else { return }
@@ -162,8 +172,12 @@ final class AppModel: ObservableObject {
         breakpointConfig = loadedBreakpointStore.snapshot()
         configuration = persistsConfiguration ? Self.loadConfiguration() : ProxyConfiguration()
         if persistsConfiguration {
-            pinnedHosts = Self.loadStringArray(forKey: Self.pinnedHostsKey)
-            pinnedURLs = Self.loadStringArray(forKey: Self.pinnedURLsKey)
+            let loadedPinnedHosts = Self.loadStringArray(forKey: Self.pinnedHostsKey)
+            let loadedPinnedURLs = Self.loadStringArray(forKey: Self.pinnedURLsKey)
+            pinnedHosts = loadedPinnedHosts
+            pinnedURLs = loadedPinnedURLs
+            pinnedHostSet = Set(loadedPinnedHosts)
+            pinnedURLSet = Set(loadedPinnedURLs)
             if let rawAppearance = UserDefaults.standard.string(forKey: Self.appearanceKey),
                let savedAppearance = AppAppearance(rawValue: rawAppearance) {
                 appearance = savedAppearance
@@ -236,8 +250,12 @@ final class AppModel: ObservableObject {
         appearanceObservers = [themeObserver, activeObserver]
 
         flowStore.$flows
-            .sink { [weak captureSnapshots] flows in
+            .sink { [weak self, weak captureSnapshots] flows in
                 captureSnapshots?.update(flows)
+                let count = flows.count
+                if self?.flowCount != count {
+                    self?.flowCount = count
+                }
             }
             .store(in: &cancellables)
     }
@@ -1575,11 +1593,11 @@ final class AppModel: ObservableObject {
     // MARK: - Pinned hosts and URLs
 
     func isHostPinned(_ flow: CaptureFlow) -> Bool {
-        pinnedHosts.contains(flow.endpointKey)
+        pinnedHostSet.contains(flow.endpointKey)
     }
 
     func isURLPinned(_ flow: CaptureFlow) -> Bool {
-        pinnedURLs.contains(flow.pinnedURLKey)
+        pinnedURLSet.contains(flow.pinnedURLKey)
     }
 
     func togglePinnedHost(for flow: CaptureFlow) {

@@ -33,8 +33,8 @@ struct RootView: View {
                 } label: {
                     Image(systemName: "trash")
                 }
-                .foregroundStyle(model.store.flows.isEmpty ? Theme.textTertiary : Theme.textSecondary)
-                .disabled(model.store.flows.isEmpty)
+                .foregroundStyle(model.flowCount == 0 ? Theme.textTertiary : Theme.textSecondary)
+                .disabled(model.flowCount == 0)
                 .help("清理全部流量（⇧⌘⌫）")
 
                 Button {
@@ -161,8 +161,8 @@ struct RootView: View {
                     .frame(width: 7, height: 7)
                 Text("iNet | 监听 \(model.listeningAddressSummary)")
                     .font(.system(size: 11, weight: .medium, design: .monospaced))
-                if !model.store.flows.isEmpty {
-                    Text("\(model.store.flows.count) 条")
+                if model.flowCount > 0 {
+                    Text("\(model.flowCount) 条")
                         .font(.system(size: 10.5, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }

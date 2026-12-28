@@ -5,6 +5,7 @@ struct TrafficWorkspaceView: View {
     @ObservedObject var store: FlowStore
     @EnvironmentObject private var model: AppModel
     @State private var collapsedHosts: Set<String> = []
+    @State private var groupingCache = FlowGroupingCache()
 
     var body: some View {
         VSplitView {
@@ -282,23 +283,39 @@ struct TrafficWorkspaceView: View {
         .padding(30)
     }
 
-    private var groupedFlows: [(host: String, flows: [CaptureFlow])] {
+    /// 列表按 host 分组的缓存：只在筛选结果或排序变化时重算，
+    /// 避免每次 body 求值都重新分组（展开/折叠、选中、悬停都会触发 body）。
+    private func groupedFlows() -> [(host: String, flows: [CaptureFlow])] {
+        let visible = store.filteredFlows
+        let lastID = visible.first?.id
+        let cacheKey = [
+            String(store.flowsRevision), store.searchText, store.filter.rawValue, store.contentFilter.rawValue,
+            store.selectedDomain ?? "", store.selectedEndpointKey ?? "", store.selectedPathPrefix ?? "",
+            store.selectedApp ?? "", store.sortOrder.column.rawValue, store.sortOrder.ascending ? "1" : "0",
+            String(visible.count), lastID?.uuidString ?? ""
+        ].joined(separator: "|")
+        if groupingCache.key == cacheKey {
+            return groupingCache.groups
+        }
         var order: [String] = []
         var map: [String: [CaptureFlow]] = [:]
-        for flow in store.filteredFlows {
+        for flow in visible {
             if map[flow.host] == nil {
                 order.append(flow.host)
             }
             map[flow.host, default: []].append(flow)
         }
-        return order.map { ($0, map[$0] ?? []) }
+        let grouped = order.map { ($0, map[$0] ?? []) }
+        groupingCache.key = cacheKey
+        groupingCache.groups = grouped
+        return grouped
     }
 
     @ViewBuilder
     private func listContent(layout: FlowColumnLayout, contentWidth: CGFloat) -> some View {
         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
             Section {
-                ForEach(groupedFlows, id: \.host) { group in
+                ForEach(groupedFlows(), id: \.host) { group in
                     groupHeader(host: group.host, flows: group.flows, isCompact: layout.needsHorizontalScroll)
                         .frame(width: contentWidth, alignment: .leading)
                     if !collapsedHosts.contains(group.host) {
@@ -520,6 +537,13 @@ struct TrafficWorkspaceView: View {
             }
         }
     }
+}
+
+/// 请求列表按 host 分组的渲染缓存容器。用引用类型存放，
+/// 在 body 求值期间更新不会触发 SwiftUI 的“修改状态”告警。
+private final class FlowGroupingCache {
+    var key: String = ""
+    var groups: [(host: String, flows: [CaptureFlow])] = []
 }
 
 private struct ActiveFilterChip: View {

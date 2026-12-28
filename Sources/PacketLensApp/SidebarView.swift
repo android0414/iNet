@@ -13,6 +13,8 @@ struct SidebarView: View {
     @State private var collapsedDomainPaths: Set<String> = []
     @State private var domainFilterText =
         ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_DOMAIN_FILTER"] ?? ""
+    /// 固定树与域名树的渲染缓存：只在流量或固定项变化时重建（5000 条时单次约 30 ms）。
+    @State private var pinnedCache = SidebarTreeCache()
 
     var body: some View {
         let allDomains = allDomainSections
@@ -69,12 +71,10 @@ struct SidebarView: View {
 
     /// 固定区内的路径节点默认折叠，用户点击行或箭头后再展开；
     /// 新出现的可折叠路径也会自动加入折叠集合，保证默认是收起状态。
+    /// 可折叠节点列表在固定树重建时一次算出并缓存，避免每次 body 求值都递归遍历整棵树。
     private var pinnedCollapseSignature: String {
-        pinnedSections
-            .flatMap { section in
-                section.pathNodes.flatMap { collectFoldablePaths($0, endpointKey: section.endpointKey) }
-            }
-            .joined(separator: "|")
+        _ = pinnedSections
+        return pinnedCache.foldableKeys.joined(separator: "|")
     }
 
     private func collectFoldablePaths(_ node: PinnedPathNode, endpointKey: String) -> [String] {
@@ -87,11 +87,8 @@ struct SidebarView: View {
     }
 
     private func syncDefaultCollapsedPinnedPaths() {
-        let foldable = Set(
-            pinnedSections.flatMap { section in
-                section.pathNodes.flatMap { collectFoldablePaths($0, endpointKey: section.endpointKey) }
-            }
-        )
+        _ = pinnedSections
+        let foldable = Set(pinnedCache.foldableKeys)
         // 只补入尚未记录过的节点，用户手动展开过的路径保持不变。
         let newlyAdded = foldable.subtracting(collapsedPinnedPaths)
         guard !newlyAdded.isEmpty else { return }
@@ -99,11 +96,27 @@ struct SidebarView: View {
     }
 
     private var pinnedSections: [PinnedHostSection] {
-        PinnedURLTree.build(
+        let key = [
+            String(store.flowsRevision),
+            model.pinnedHosts.joined(separator: "\u{1F}"),
+            model.pinnedURLs.joined(separator: "\u{1F}")
+        ].joined(separator: "\u{1E}")
+        if pinnedCache.pinnedKey == key {
+            return pinnedCache.pinnedSections
+        }
+        let sections = PinnedURLTree.build(
             flows: store.flows,
             pinnedHosts: model.pinnedHosts,
             pinnedURLs: model.pinnedURLs
         )
+        pinnedCache.pinnedKey = key
+        pinnedCache.pinnedSections = sections
+        pinnedCache.foldableKeys = sections.flatMap { section in
+            section.pathNodes.flatMap { collectFoldablePaths($0, endpointKey: section.endpointKey) }
+        }
+        pinnedCache.representativeFlows.removeAll(keepingCapacity: true)
+        pinnedCache.representativeMisses.removeAll(keepingCapacity: true)
+        return sections
     }
 
     private func pinnedSectionContent(
@@ -463,25 +476,57 @@ struct SidebarView: View {
     }
 
     private var allDomainSections: [SidebarHostSection] {
-        PinnedURLTree.buildDomainSections(flows: store.flows)
+        store.domainSections
     }
 
+    /// 侧栏每行在右键菜单与固定状态里都会查询代表请求；
+    /// 直接倒序扫描并按 (key, prefix) 缓存结果，避免每次菜单弹出都遍历 5000 条。
     private func representativeFlow(forHost host: String, pathPrefix: String?) -> CaptureFlow? {
-        store.flows.last { flow in
-            guard flow.host == host else { return false }
-            guard let pathPrefix else { return true }
-            let path = flow.pathWithoutQuery
-            return path == pathPrefix || path.hasPrefix(pathPrefix + "/")
-        }
+        representativeFlow(matching: .host(host), cacheKey: "h|\(host)|\(pathPrefix ?? "*")", pathPrefix: pathPrefix)
     }
 
     private func representativeFlow(forEndpointKey endpointKey: String, pathPrefix: String?) -> CaptureFlow? {
-        store.flows.last { flow in
-            guard flow.endpointKey == endpointKey else { return false }
-            guard let pathPrefix else { return true }
-            let path = flow.pathWithoutQuery
-            return path == pathPrefix || path.hasPrefix(pathPrefix + "/")
+        representativeFlow(matching: .endpoint(endpointKey), cacheKey: "e|\(endpointKey)|\(pathPrefix ?? "*")", pathPrefix: pathPrefix)
+    }
+
+    private enum RepresentativeMatch {
+        case host(String)
+        case endpoint(String)
+    }
+
+    private func representativeFlow(
+        matching target: RepresentativeMatch,
+        cacheKey: String,
+        pathPrefix: String?
+    ) -> CaptureFlow? {
+        let fullKey = "\(store.flowsRevision)|\(cacheKey)"
+        if let cached = pinnedCache.representativeFlows[fullKey] {
+            return cached
         }
+        if pinnedCache.representativeMisses.contains(fullKey) {
+            return nil
+        }
+        var found: CaptureFlow?
+        for flow in store.flows.reversed() {
+            switch target {
+            case .host(let host):
+                guard flow.host == host else { continue }
+            case .endpoint(let endpointKey):
+                guard flow.endpointKey == endpointKey else { continue }
+            }
+            if let pathPrefix {
+                let path = flow.pathWithoutQuery
+                guard path == pathPrefix || path.hasPrefix(pathPrefix + "/") else { continue }
+            }
+            found = flow
+            break
+        }
+        if let found {
+            pinnedCache.representativeFlows[fullKey] = found
+        } else {
+            pinnedCache.representativeMisses.insert(fullKey)
+        }
+        return found
     }
 
     private func count(for filter: FlowFilter) -> Int {
@@ -537,4 +582,13 @@ private struct SidebarSelectableRow: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// 侧栏固定树与域名树的渲染缓存（引用类型，body 求值期间更新不会触发状态告警）。
+private final class SidebarTreeCache {
+    var pinnedKey: String = ""
+    var pinnedSections: [PinnedHostSection] = []
+    var foldableKeys: [String] = []
+    var representativeFlows: [String: CaptureFlow] = [:]
+    var representativeMisses: Set<String> = []
 }

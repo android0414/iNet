@@ -106,31 +106,46 @@ public struct SidebarHostSection: Identifiable, Equatable, Sendable {
 
 public enum PinnedURLTree {
     public static func buildDomainSections(flows: [CaptureFlow]) -> [SidebarHostSection] {
-        var grouped: [String: [CaptureFlow]] = [:]
+        // 按 host 聚合后先对路径去重计数，再插入前缀树：
+        // 同一接口被反复请求时，节点插入次数从「流量条数」降到「不同路径数」。
+        var order: [String] = []
+        var grouped: [String: [String: Int]] = [:]
         for flow in flows where !flow.host.isEmpty {
-            grouped[flow.host, default: []].append(flow)
+            let path = normalizedPath(flow.path)
+            if grouped[flow.host] == nil {
+                order.append(flow.host)
+                grouped[flow.host] = [path: 1]
+            } else {
+                grouped[flow.host]?[path, default: 0] += 1
+            }
         }
 
-        return grouped
-            .map { host, hostFlows in
-                var builders: [String: BuilderNode] = [:]
-                for flow in hostFlows {
-                    insert(path: flow.pathWithoutQuery, directCount: 1, isPinned: false, into: &builders)
-                }
-                let nodes = builders.values
-                    .map { $0.makeNode() }
-                    .sorted { compareNodes($0, $1) }
-                return SidebarHostSection(
+        var sections: [SidebarHostSection] = []
+        sections.reserveCapacity(order.count)
+        for host in order {
+            guard let pathCounts = grouped[host] else { continue }
+            var builders: [String: BuilderNode] = [:]
+            var total = 0
+            for (path, count) in pathCounts {
+                insert(path: path, directCount: count, isPinned: false, into: &builders)
+                total += count
+            }
+            let nodes = builders.values
+                .map { $0.makeNode() }
+                .sorted { compareNodes($0, $1) }
+            sections.append(
+                SidebarHostSection(
                     host: host,
                     displayHost: displayHost(for: host),
-                    totalCount: hostFlows.count,
+                    totalCount: total,
                     pathNodes: nodes
                 )
-            }
-            .sorted { lhs, rhs in
-                if lhs.totalCount != rhs.totalCount { return lhs.totalCount > rhs.totalCount }
-                return lhs.displayHost.localizedStandardCompare(rhs.displayHost) == .orderedAscending
-            }
+            )
+        }
+        return sections.sorted { lhs, rhs in
+            if lhs.totalCount != rhs.totalCount { return lhs.totalCount > rhs.totalCount }
+            return lhs.displayHost.localizedStandardCompare(rhs.displayHost) == .orderedAscending
+        }
     }
 
     public static func build(
@@ -397,7 +412,12 @@ public enum PinnedURLTree {
     }
 
     private static func normalizedPath(_ raw: String) -> String {
-        var path = raw.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? "/"
+        var path: String
+        if let questionIndex = raw.firstIndex(of: "?") {
+            path = String(raw[..<questionIndex])
+        } else {
+            path = raw
+        }
         if path.isEmpty { return "/" }
         if !path.hasPrefix("/") { path = "/" + path }
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }

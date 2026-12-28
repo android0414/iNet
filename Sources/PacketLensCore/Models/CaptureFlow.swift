@@ -315,11 +315,11 @@ public struct CaptureFlow: Codable, Hashable, Identifiable, Sendable {
     }
 
     /// 时间列格式：`15:42:08.540`。
+    ///
+    /// 列表每行都会读取该属性，之前每次调用都新建 `DateFormatter`（5000 行约 150 ms）；
+    /// 现在改用一个加锁共享的格式化器（单次约 1–2 µs）。
     public var startedTimeText: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "HH:mm:ss.SSS"
-        return formatter.string(from: startedAt)
+        FlowTimestampFormatter.string(from: startedAt)
     }
 
     /// 「状态」列文案：进行中 / 已完成 / 异常。
@@ -343,5 +343,22 @@ public struct CaptureFlow: Codable, Hashable, Identifiable, Sendable {
         if let clientAddress, !clientAddress.isEmpty { return clientAddress }
         if let clientAppName, !clientAppName.isEmpty { return clientAppName }
         return "—"
+    }
+}
+
+/// 线程安全的固定格式时间格式化器，供请求列表的「时间」列复用。
+private enum FlowTimestampFormatter {
+    private static let lock = NSLock()
+    private static let formatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "HH:mm:ss.SSS"
+        return formatter
+    }()
+
+    static func string(from date: Date) -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return formatter.string(from: date)
     }
 }

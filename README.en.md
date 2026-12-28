@@ -13,7 +13,7 @@
 [![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B-000000?logo=apple&logoColor=white)](https://www.apple.com/macos/)
 [![Language](https://img.shields.io/badge/Language-Swift%205.10-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
-[![Version](https://img.shields.io/badge/Version-0.3.51-blue)](https://github.com/android0414/iNet)
+[![Version](https://img.shields.io/badge/Version-0.3.52-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
 [![Tests](https://img.shields.io/badge/Tests-120%20passing-brightgreen)](https://github.com/android0414/iNet)
 
@@ -145,11 +145,11 @@ claude mcp add --transport http inet http://127.0.0.1:9100/mcp
 
 ### Download the DMG (recommended)
 
-1. Download `iNet-0.3.51.dmg` from [`releases/0.3.51/`](releases/0.3.51/) (or use the same installer at the repository root)
+1. Download `iNet-0.3.52.dmg` from [`releases/0.3.52/`](releases/0.3.52/) (or use the same installer at the repository root)
 2. Open it and drag **iNet.app** into **Applications**
 3. If Gatekeeper blocks the first launch: **System Settings → Privacy & Security → Open Anyway**
 
-> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.51/iNet-0.3.51.dmg`.
+> Historical installers are archived by version under [`releases/`](releases/), e.g. `releases/0.3.52/iNet-0.3.52.dmg`.
 
 ### Build from source
 

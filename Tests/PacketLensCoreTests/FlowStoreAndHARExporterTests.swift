@@ -29,6 +29,20 @@ struct FlowStoreAndHARExporterTests {
         #expect(store.filteredFlows.map(\.id) == [get.id])
         #expect(store.stats.total == 3)
         #expect(store.stats.errors == 1)
+
+        // 缓存结果需在收藏、排序与新增流量后立即失效，不能返回陈旧快照
+        #expect(store.filteredFlows.map(\.id) == [get.id])
+        store.toggleFavorite(id: get.id)
+        #expect(store.filteredFlows.isEmpty)
+        #expect(store.stats.favorites == 0)
+        store.filter = .all
+        store.sortOrder = FlowSortOrder(column: .sequence, ascending: true)
+        #expect(store.filteredFlows.map(\.sequence) == [1, 2, 3])
+        let fourth = makeFlow(sequence: 4, method: "GET", host: "new.example.com", path: "/new", status: 200)
+        store.upsert(fourth)
+        #expect(store.filteredFlows.map(\.sequence) == [1, 2, 3, 4])
+        #expect(store.stats.total == 4)
+        #expect(store.domainSections.contains(where: { $0.host == "new.example.com" }))
     }
 
     @Test func storeEnforcesCapacity() {
