@@ -304,6 +304,7 @@ struct MapLocalEditorView: View {
     @State private var responseSearchText =
         ProcessInfo.processInfo.environment["PACKETLENS_SNAPSHOT_BODY_FILTER"] ?? ""
     @State private var usesJSONEditor = false
+    @State private var editorController = JSONCodeEditorController()
     @State private var autoFormatJSON = true
     @State private var bodyLineCount = 0
     @State private var bodyByteCount = 0
@@ -569,7 +570,8 @@ struct MapLocalEditorView: View {
                     isEditable: true,
                     searchText: $responseSearchText,
                     defaultCollapsedLevel: 0,
-                    placeholder: "在这里粘贴 JSON，支持折叠、编辑和搜索…"
+                    placeholder: "在这里粘贴 JSON，支持折叠、编辑和搜索…",
+                    controller: editorController
                 )
                 .frame(height: 350)
                 .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -726,7 +728,13 @@ struct MapLocalEditorView: View {
     }
 
     private func formatResponseJSON() {
-        switch JSONCodeFormatter.validate(responseText) {
+        // Always format what the user currently sees in the editor: the AppKit text view
+        // can be ahead of the SwiftUI binding while typing or composing with an IME.
+        let source = editorController.commitAndReadText() ?? responseText
+        if source != responseText {
+            responseText = source
+        }
+        switch JSONCodeFormatter.validate(source) {
         case .success(let formatted):
             responseText = formatted
             usesJSONEditor = true

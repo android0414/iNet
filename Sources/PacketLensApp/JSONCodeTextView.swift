@@ -19,6 +19,28 @@ struct JSONCodeRenderedLineIdentity: Equatable {
     let signature: JSONCodeHighlightSignature
 }
 
+/// Bridges SwiftUI and the AppKit editor so callers (for example the Format button)
+/// can always read the live text currently shown in the NSTextView.
+@MainActor
+final class JSONCodeEditorController {
+    weak var textView: JSONCodeAppKitTextView?
+
+    var currentText: String? { textView?.string }
+
+    /// Commits any in-progress IME composition and returns the live editor text.
+    func commitAndReadText() -> String? {
+        guard let textView else { return nil }
+        if textView.hasMarkedText() {
+            textView.unmarkText()
+        }
+        return textView.string
+    }
+
+    func setText(_ text: String) {
+        textView?.string = text
+    }
+}
+
 /// AppKit-backed JSON text view: supports free multi-line selection (and editing when
 /// `isEditable` is true), folding (via gutter chevrons or clicking a collapsed row),
 /// search highlighting and hover reporting for the field-path bar.
@@ -41,12 +63,14 @@ struct JSONCodeTextView: NSViewRepresentable {
     var onTextChange: ((String) -> Void)? = nil
     var onExpandAllFolds: (() -> Void)? = nil
     var focusToken: Int = 0
+    var controller: JSONCodeEditorController? = nil
+    /// True while the AppKit view holds live edits not yet folded back into `lines`.
+    var hasUnsyncedLiveEdit: Bool = false
 
     final class Coordinator {
         var lastRevision = Int.min
         var lastScrollToken = Int.min
         var lastFocusToken = Int.min
-        var lastRenderedText: String?
         var visibleLineIDs: [Int] = []
         var visibleDepths: [Int] = []
         var collapsedIDs: Set<Int> = []
@@ -85,6 +109,7 @@ struct JSONCodeTextView: NSViewRepresentable {
 
         let textView = JSONCodeAppKitTextView(frame: NSRect(x: 0, y: 0, width: 480, height: 320))
         configure(textView)
+        controller?.textView = textView
         scrollView.documentView = textView
 
         let ruler = JSONCodeGutterRulerView(scrollView: scrollView, orientation: .verticalRuler)
@@ -99,6 +124,9 @@ struct JSONCodeTextView: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         let coordinator = context.coordinator
+        let previousLines = coordinator.lines
+        let previousVisibleLineIDs = coordinator.visibleLineIDs
+        let previousCollapsedIDs = coordinator.collapsedIDs
         coordinator.lines = lines
         coordinator.visibleLineIDs = visibleLineIDs
         coordinator.visibleDepths = visibleDepths
@@ -122,11 +150,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         textView.isEditable = isEditable
         textView.onTextChange = onTextChange
         textView.onExpandAllFolds = onExpandAllFolds
-        let documentText = lines.joined(separator: "\n")
-        let contentChanged = coordinator.lastRenderedText != documentText
-        if contentChanged {
-            coordinator.lastRenderedText = documentText
-        }
+        controller?.textView = textView
         if isEditable {
             textView.typingAttributes = [
                 .font: JSONCodeLayout.codeFont,
@@ -139,8 +163,18 @@ struct JSONCodeTextView: NSViewRepresentable {
         let structureChanged = coordinator.lastRevision != revision
         if structureChanged {
             coordinator.lastRevision = revision
-            let rowTextsUnchanged = !contentChanged
-            let onlyHighlightChange = rowTextsUnchanged
+            let expectedText = lines.joined(separator: "\n")
+            let viewText = textView.string
+            let viewMatchesTarget = viewText.utf16.count == expectedText.utf16.count
+                && viewText == expectedText
+            // Refresh attributes only when rows and the actual view text are unchanged.
+            // If the user's live text differs from the model (debounced sync in flight),
+            // a full rebuild of the visible projection is required to keep offsets correct.
+            let displayedStructureUnchanged = previousLines == lines
+                && previousVisibleLineIDs == visibleLineIDs
+                && previousCollapsedIDs == collapsedIDs
+            let onlyHighlightChange = displayedStructureUnchanged
+                && viewMatchesTarget
                 && coordinator.renderedLines.count == visibleLineIDs.count
                 && coordinator.renderedLineSourceIDs == visibleLineIDs
                 && coordinator.collapsedIDs == collapsedIDs
@@ -155,7 +189,7 @@ struct JSONCodeTextView: NSViewRepresentable {
                     textView: textView,
                     ruler: ruler,
                     coordinator: coordinator,
-                    contentChanged: contentChanged
+                    viewMatchesTarget: viewMatchesTarget
                 )
             }
         }
@@ -230,7 +264,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         textView: JSONCodeAppKitTextView,
         ruler: JSONCodeGutterRulerView,
         coordinator: Coordinator,
-        contentChanged: Bool
+        viewMatchesTarget: Bool
     ) {
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: JSONCodeLayout.codeFont,
@@ -289,12 +323,23 @@ struct JSONCodeTextView: NSViewRepresentable {
 
         let previousSelection = textView.selectedRange()
         let previousOrigin = scrollView.contentView.bounds.origin
-        // Only preserve the native NSTextView buffer when the user is editing and the
-        // text stored in the view matches the exact text we are about to render.
-        // A programmatic replacement (Format JSON, load file, clear) must rewrite text.
-        let nativePending = textView.consumeNativeTextEdit()
+        // If the AppKit view already contains the exact target text (normal live typing),
+        // only refresh attributes; never rewrite characters or the input would duplicate.
+        // If they differ (Format JSON, file load, clear), replace characters from target.
+        _ = textView.consumeNativeTextEdit()
         let expectedText = lines.joined(separator: "\n")
-        let nativeEdit = nativePending && !contentChanged && textView.string == expectedText
+        let nativeEdit = viewMatchesTarget && textView.string == expectedText
+        // If the AppKit view already has text from live typing that differs from our last
+        // rendered projection, old line offsets are stale. Never do an incremental update
+        // against stale offsets (that duplicates text); rewrite the whole document instead.
+        let viewHasDivergedText = !coordinator.renderedLines.isEmpty
+            && textView.string != renderedViewText(coordinator)
+
+        if hasUnsyncedLiveEdit, !viewMatchesTarget, viewHasDivergedText {
+            // Live typing has not been folded back into the model yet. Never rewrite the
+            // AppKit text from stale model offsets here; wait for the debounced sync.
+            return
+        }
 
         if let storage = textView.textStorage {
             if nativeEdit {
@@ -308,8 +353,10 @@ struct JSONCodeTextView: NSViewRepresentable {
                     lineOffsets: lineOffsets,
                     highlightCache: &coordinator.highlightCache
                 )
-            } else if coordinator.renderedLines.isEmpty {
-                // 首次渲染：整段写入一次。
+            } else if coordinator.renderedLines.isEmpty || viewHasDivergedText {
+                // 首次渲染，或 AppKit 视图里的实时文本与上次渲染的行不一致（用户刚输入、
+                // 防抖尚未同步，随后点格式化/加载文件等）。此时旧行偏移量已失效，必须整段
+                // 重写字符内容，否则增量替换会在错误位置插入文本，造成重复行/重复字符。
                 let attributed = NSMutableAttributedString()
                 for (index, descriptor) in descriptors.enumerated() {
                     attributed.append(
@@ -588,6 +635,12 @@ struct JSONCodeTextView: NSViewRepresentable {
         )
         cache[cacheKey] = (signature, attributed)
         return attributed
+    }
+
+    private func renderedViewText(_ coordinator: Coordinator) -> String {
+        coordinator.renderedLines
+            .map(\.signature.text)
+            .joined(separator: "\n")
     }
 
     private func scroll(to sourceID: Int, scrollView: NSScrollView, textView: JSONCodeAppKitTextView) {

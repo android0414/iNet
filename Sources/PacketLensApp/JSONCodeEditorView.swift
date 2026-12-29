@@ -12,6 +12,8 @@ struct JSONCodeEditorView: View {
     var placeholder: String = "粘贴或输入 JSON 内容"
     /// Increment this token to move keyboard focus into the editor body.
     var focusToken: Int = 0
+    /// Live AppKit editor bridge; lets callers read the in-progress text before syncing.
+    var controller: JSONCodeEditorController? = nil
 
     @State private var lines: [JSONCodeEditorLine] = []
     @State private var foldEnds: [Int: Int] = [:]
@@ -129,6 +131,10 @@ struct JSONCodeEditorView: View {
             // Edits coming from our own NSTextView are applied incrementally; only
             // external text replacements (paste from parent, file load, clear) need a rebuild.
             guard newValue != lastSyncedText else { return }
+            // When the NSTextView reports a native edit it updates `text` itself (same
+            // value as `lastSyncedText`, caught above). Anything else here is an external
+            // replacement — including Format JSON pressed before the debounce fired — and
+            // must rebuild from the new binding immediately.
             build(from: newValue, applyDefaultFolds: true)
         }
         .onChange(of: searchText) { _, _ in
@@ -180,7 +186,9 @@ struct JSONCodeEditorView: View {
             onExpandAllFolds: editable ? {
                 expandAllFolds()
             } : nil,
-            focusToken: focusToken
+            focusToken: focusToken,
+            controller: controller,
+            hasUnsyncedLiveEdit: pendingEditText != nil
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -396,7 +404,6 @@ struct JSONCodeEditorView: View {
         editDebounceTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 260_000_000)
             guard !Task.isCancelled, let source = pendingEditText else { return }
-            pendingEditText = nil
             applyInlineEdit(source)
         }
     }
@@ -404,9 +411,13 @@ struct JSONCodeEditorView: View {
     /// Incremental analysis for live typing: only the changed line range is re-analyzed
     /// and only affected lines are refreshed instead of re-parsing the whole document.
     private func applyInlineEdit(_ source: String) {
+        guard source == lastSyncedText else { return }
         let newTexts = source.components(separatedBy: "\n")
         let oldTexts = lineTexts
-        guard newTexts != oldTexts else { return }
+        guard newTexts != oldTexts else {
+            pendingEditText = nil
+            return
+        }
 
         let oldCount = oldTexts.count
         let newCount = newTexts.count
@@ -455,6 +466,7 @@ struct JSONCodeEditorView: View {
             )
             lineTexts = updatedTexts
             lines = updatedLines
+            pendingEditText = nil
             if collapsedStarts.contains(index) { collapsedStarts.remove(index) }
             refreshVisibleLines()
             documentRevision &+= 1
@@ -483,6 +495,7 @@ struct JSONCodeEditorView: View {
                 guard generation == self.buildGeneration, self.lastSyncedText == source else { return }
                 self.lines = editorLines
                 self.lineTexts = newTexts
+                self.pendingEditText = nil
                 self.foldEnds = newFoldEnds
                 self.collapsedStarts = Set(defaultFolds)
                 self.linePaths = computedPaths
