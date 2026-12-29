@@ -307,3 +307,53 @@ public struct BreakpointPendingItem: Identifiable, Equatable, Sendable {
         self.continueWillBreakResponse = continueWillBreakResponse
     }
 }
+
+extension BreakpointPendingItem {
+    /// Returns a copy reflecting the edits the user applied before resolving this breakpoint,
+    /// so already-handled rows in the breakpoint window show what was actually sent.
+    public func applyingEdits(
+        requestEdit: BreakpointRequestEdit?,
+        responseEdit: BreakpointResponseEdit?
+    ) -> BreakpointPendingItem {
+        var method = method
+        var url = url
+        var requestHeaders = requestHeaders
+        var requestBody = requestBody
+        if let requestEdit {
+            method = requestEdit.method
+            url = requestEdit.url
+            requestHeaders = requestEdit.headers
+            requestBody = requestEdit.body
+        }
+        var responseStatusCode = responseStatusCode
+        var responseReason = responseReason
+        var responseHeaders = responseHeaders
+        var responseBody = responseBody
+        if let responseEdit {
+            responseStatusCode = responseEdit.statusCode
+            responseReason = responseEdit.reason
+            responseHeaders = responseEdit.headers
+            responseBody = responseEdit.body
+        }
+        return BreakpointPendingItem(
+            id: id,
+            sequence: sequence,
+            phase: phase,
+            ruleID: ruleID,
+            ruleName: ruleName,
+            createdAt: createdAt,
+            clientAddress: clientAddress,
+            method: method,
+            url: url,
+            requestHeaders: requestHeaders,
+            requestBody: requestBody,
+            requestBytes: requestEdit == nil ? requestBytes : max(requestBytes, requestBody.count),
+            responseStatusCode: responseStatusCode,
+            responseReason: responseReason,
+            responseHeaders: responseHeaders,
+            responseBody: responseBody,
+            responseBytes: responseEdit == nil ? responseBytes : max(responseBytes, responseBody.count),
+            continueWillBreakResponse: continueWillBreakResponse
+        )
+    }
+}

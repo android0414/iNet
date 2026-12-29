@@ -145,6 +145,7 @@ struct RootView: View {
             scheduleSnapshotIfRequested()
         }
         .onDisappear {
+            BreakpointWindowController.shared.close()
             PanelWindowController.shared.closeAll()
             model.stopCaptureForAppExit()
         }

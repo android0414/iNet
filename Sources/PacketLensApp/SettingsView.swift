@@ -138,6 +138,19 @@ struct SettingsView: View {
                     }
                 }
 
+                LabeledContent("上游连接重试") {
+                    Stepper(value: $model.configuration.upstreamRetryCount, in: 0...10) {
+                        Text("\(model.configuration.upstreamRetryCount) 次")
+                            .font(.system(size: 11.5, design: .monospaced))
+                            .frame(minWidth: 42, alignment: .trailing)
+                    }
+                    .frame(width: 130)
+                }
+                Text("默认 0 次：上游连接失败时直接返回错误，不做任何内部重试或重发。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 LabeledContent("本机调试地址（仅 Mac 使用）") {
                     HStack(spacing: 8) {
                         Text(model.proxyAddress)

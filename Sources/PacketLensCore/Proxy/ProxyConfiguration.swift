@@ -15,6 +15,9 @@ public struct ProxyConfiguration: Codable, Equatable, Sendable {
     public var mitmBypassHosts: [String]
     public var keepAliveTimeout: TimeInterval
     public var allowLANConnections: Bool
+    /// Number of times the proxy retries an upstream connection / request after a failed
+    /// attempt. `0` (default) means no internal retry: failures are reported as-is.
+    public var upstreamRetryCount: Int
 
     public init(
         host: String = "127.0.0.1",
@@ -29,7 +32,8 @@ public struct ProxyConfiguration: Codable, Equatable, Sendable {
         mitmEnabled: Bool = true,
         mitmBypassHosts: [String] = [],
         keepAliveTimeout: TimeInterval = 60,
-        allowLANConnections: Bool = true
+        allowLANConnections: Bool = true,
+        upstreamRetryCount: Int = 0
     ) {
         self.host = host
         self.port = port
@@ -44,6 +48,7 @@ public struct ProxyConfiguration: Codable, Equatable, Sendable {
         self.mitmBypassHosts = mitmBypassHosts
         self.keepAliveTimeout = keepAliveTimeout
         self.allowLANConnections = allowLANConnections
+        self.upstreamRetryCount = max(0, upstreamRetryCount)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -60,6 +65,7 @@ public struct ProxyConfiguration: Codable, Equatable, Sendable {
         case mitmBypassHosts
         case keepAliveTimeout
         case allowLANConnections
+        case upstreamRetryCount
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +83,7 @@ public struct ProxyConfiguration: Codable, Equatable, Sendable {
         mitmBypassHosts = try container.decodeIfPresent([String].self, forKey: .mitmBypassHosts) ?? []
         keepAliveTimeout = try container.decodeIfPresent(TimeInterval.self, forKey: .keepAliveTimeout) ?? 60
         allowLANConnections = try container.decodeIfPresent(Bool.self, forKey: .allowLANConnections) ?? true
+        upstreamRetryCount = max(0, try container.decodeIfPresent(Int.self, forKey: .upstreamRetryCount) ?? 0)
     }
 
     /// Address used by the listening socket. LAN mode binds all IPv4 interfaces.

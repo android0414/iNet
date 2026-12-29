@@ -604,7 +604,7 @@ enum OffscreenSnapshot {
             continueWillBreakResponse: false
         )
         model.resolvedBreakpoints = [
-            BreakpointResolvedRecord(id: item.id, item: item, action: .proceed, resolvedAt: Date())
+            BreakpointResolvedRecord(id: item.id, item: item, action: .proceed, resolvedAt: Date(), editedRequest: nil, editedResponse: nil)
         ]
     }
 

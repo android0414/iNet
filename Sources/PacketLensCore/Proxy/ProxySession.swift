@@ -759,6 +759,10 @@ final class ProxySession: @unchecked Sendable {
         var effectiveTarget = target
         var effectiveRequestHeaders = requestHeaders
         var effectiveRawRequestBody = rawRequestBody
+        // 展示用请求体（chunked 已解码、仍保留 Content-Encoding 原始编码）。
+        // 与 effectiveRawRequestBody 分开记录：原始请求若是 chunked，wire body 带分块帧，
+        // 直接拿去展示会看到分块边界；请求断点里改了 body 后则两者一致。
+        var effectiveDisplayRequestBody = fullDecodedRequestBody
         var effectiveRequestSnapshot = requestSnapshot
         var effectiveClientWantsClose = clientWantsClose
         var matchedBreakpointRule: BreakpointRule?
@@ -831,6 +835,7 @@ final class ProxySession: @unchecked Sendable {
                         effectiveHead = edited.head
                         effectiveTarget = edited.target
                         effectiveRequestHeaders = edited.headers
+                        effectiveDisplayRequestBody = edited.body
                         effectiveRawRequestBody = edited.body
                         effectiveRequestSnapshot = HTTPRequestSnapshot(
                             protocolVersion: edited.head.version,
@@ -862,7 +867,7 @@ final class ProxySession: @unchecked Sendable {
                 method: effectiveHead.method,
                 url: ComposeRequestCodec.absoluteURL(for: effectiveTarget),
                 requestHeaders: effectiveRequestHeaders,
-                requestBody: decodedDisplayBody(effectiveRequestHeaders, raw: fullDecodedRequestBody),
+                requestBody: decodedDisplayBody(effectiveRequestHeaders, raw: effectiveDisplayRequestBody),
                 requestBytes: requestHeadBytes + effectiveRawRequestBody.count
             )
         }()
@@ -997,17 +1002,24 @@ final class ProxySession: @unchecked Sendable {
 
         var responseStarted = false
         do {
-            do {
-                try upstreamOutput.write(upstreamRequestData)
-            } catch {
-                guard reusedUpstream else { throw error }
-                discardUpstream(upstream)
-                upstream = try makeUpstream(routedTarget)
-                reusedUpstream = false
-                upstreamOutput = throttle.map {
-                    ThrottledByteStream(underlying: upstream.stream, controller: $0.upload)
-                } ?? upstream.stream
-                try upstreamOutput.write(upstreamRequestData)
+            // Retry only when the user configured a non-zero retry count. Default 0 keeps
+            // failures transparent and never re-sends a request behind the user's back.
+            let retries = max(0, configuration.upstreamRetryCount)
+            var attempt = 0
+            while true {
+                do {
+                    try upstreamOutput.write(upstreamRequestData)
+                    break
+                } catch {
+                    guard reusedUpstream, attempt < retries else { throw error }
+                    attempt += 1
+                    discardUpstream(upstream)
+                    upstream = try makeUpstream(routedTarget)
+                    reusedUpstream = false
+                    upstreamOutput = throttle.map {
+                        ThrottledByteStream(underlying: upstream.stream, controller: $0.upload)
+                    } ?? upstream.stream
+                }
             }
 
             var responseHeadData: Data
@@ -1130,7 +1142,7 @@ final class ProxySession: @unchecked Sendable {
                     method: effectiveHead.method,
                     url: ComposeRequestCodec.absoluteURL(for: effectiveTarget),
                     requestHeaders: effectiveRequestHeaders,
-                    requestBody: decodedDisplayBody(effectiveRequestHeaders, raw: fullDecodedRequestBody),
+                    requestBody: decodedDisplayBody(effectiveRequestHeaders, raw: effectiveDisplayRequestBody),
                     requestBytes: upstreamRequestData.count,
                     statusCode: parsedResponse.statusCode,
                     reason: parsedResponse.reason,
@@ -1928,69 +1940,55 @@ final class ProxySession: @unchecked Sendable {
         initialFD: Int32?,
         initialRemoteAddress: String?
     ) throws -> (channel: SecureTransportChannel, remoteAddress: String?) {
+        // Retries follow `configuration.upstreamRetryCount` (default 0 = single attempt).
+        let retries = max(0, configuration.upstreamRetryCount)
         var pendingFD = initialFD
         var remoteAddress = initialRemoteAddress
         var lastError: Error?
 
-        for attempt in 0..<5 {
-            if pendingFD == nil {
+        for attempt in 0...retries {
+            let fd: Int32
+            if let pendingFD {
+                fd = pendingFD
+                self.unmarkPendingFD(fd)
+            } else {
                 let info = try SocketSupport.connectWithPeerInfo(
                     host: host,
                     port: port,
                     timeout: configuration.connectTimeout
                 )
-                pendingFD = info.fd
+                fd = info.fd
                 remoteAddress = info.remoteAddress
             }
 
-            if let fd = pendingFD {
-                pendingFD = nil
-                markPendingFD(fd)
-                do {
-                    let channel = try SecureTransportChannel.connect(
-                        fd: fd,
-                        host: host,
-                        timeout: configuration.upstreamTimeout,
-                        additionalTrustedCertificates: upstreamTrustAnchors.isEmpty ? nil : upstreamTrustAnchors
-                    )
-                    unmarkPendingFD(fd)
-                    track(channel)
-                    SocketSupport.configureTimeouts(
-                        fd: channel.fileDescriptor,
-                        receive: configuration.upstreamTimeout,
-                        send: configuration.upstreamTimeout
-                    )
-                    return (channel, remoteAddress)
-                } catch {
-                    unmarkPendingFD(fd)
-                    lastError = error
-                    if shouldRetryUpstreamTLS(error), attempt < 4 {
-                        usleep(30_000)
-                        continue
-                    }
-                    throw error
+            markPendingFD(fd)
+            do {
+                let channel = try SecureTransportChannel.connect(
+                    fd: fd,
+                    host: host,
+                    timeout: configuration.upstreamTimeout,
+                    additionalTrustedCertificates: upstreamTrustAnchors.isEmpty ? nil : upstreamTrustAnchors
+                )
+                unmarkPendingFD(fd)
+                track(channel)
+                SocketSupport.configureTimeouts(
+                    fd: channel.fileDescriptor,
+                    receive: configuration.upstreamTimeout,
+                    send: configuration.upstreamTimeout
+                )
+                return (channel, remoteAddress)
+            } catch {
+                unmarkPendingFD(fd)
+                lastError = error
+                if attempt < retries {
+                    pendingFD = nil
+                    continue
                 }
+                throw error
             }
         }
 
         throw lastError ?? SocketFailure.message("上游 TLS 连接失败")
-    }
-
-    private func shouldRetryUpstreamTLS(_ error: Error) -> Bool {
-        // SecureTransport 在 macOS 上偶发在收到 ServerHello 后返回 -50 (errSecParam)，
-        // 换一条连接重新握手即可成功。
-        if case TLSFailure.handshake(let status) = error, status == -50 || status == errSSLWouldBlock {
-            return true
-        }
-        if let socketError = error as? SocketFailure {
-            switch socketError {
-            case .connectionClosed, .timeout:
-                return true
-            default:
-                break
-            }
-        }
-        return false
     }
 
     private func openUpstream(for target: ResolvedRequestTarget) throws -> UpstreamSession {

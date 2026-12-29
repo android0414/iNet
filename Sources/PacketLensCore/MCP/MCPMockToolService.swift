@@ -874,18 +874,15 @@ public final class MCPMockToolService: @unchecked Sendable {
     }
 
     private func parsePreviewTarget(_ arguments: [String: Any]) throws -> ResolvedRequestTarget {
-        if let urlString = optionalString("url", in: arguments), let components = URLComponents(string: urlString) {
-            let scheme = (components.scheme ?? "https").lowercased()
-            guard let host = components.host, !host.isEmpty else {
+        if let urlString = optionalString("url", in: arguments) {
+            guard let parsed = ComposeRequestCodec.parseAbsoluteURL(urlString) else {
                 throw ToolInputError("url 缺少主机名")
             }
-            let defaultPort: UInt16 = (scheme == "https" || scheme == "wss") ? 443 : 80
-            let port = UInt16(components.port ?? Int(defaultPort))
-            var path = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
-            if let query = components.percentEncodedQuery, !query.isEmpty {
-                path += "?" + query
+            var path = parsed.path.isEmpty ? "/" : parsed.path
+            if !parsed.query.isEmpty {
+                path += "?" + parsed.query
             }
-            return ResolvedRequestTarget(scheme: scheme, host: host, port: port, originFormPath: path)
+            return ResolvedRequestTarget(scheme: parsed.scheme, host: parsed.host, port: parsed.port, originFormPath: path)
         }
 
         guard let host = optionalString("host", in: arguments), !host.isEmpty else {

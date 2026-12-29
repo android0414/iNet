@@ -58,30 +58,183 @@ public enum ComposeRequestCodec {
     }
 
     public static func requestTarget(from urlString: String) -> String {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed) else { return "/" }
-        var path = url.path(percentEncoded: true)
+        guard let parsed = parseAbsoluteURL(urlString) else { return "/" }
+        var path = parsed.path
         if path.isEmpty { path = "/" }
-        if let query = url.query(percentEncoded: true), !query.isEmpty {
-            return path + "?" + query
+        if !parsed.query.isEmpty {
+            return path + "?" + parsed.query
         }
         return path
     }
 
     public static func resolvedTarget(from urlString: String) -> ResolvedRequestTarget? {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = url.host, !host.isEmpty else {
+        guard let parsed = parseAbsoluteURL(urlString) else { return nil }
+        var path = parsed.path
+        if path.isEmpty { path = "/" }
+        let origin = path + (parsed.query.isEmpty ? "" : "?" + parsed.query)
+        return ResolvedRequestTarget(
+            scheme: parsed.scheme,
+            host: parsed.host,
+            port: parsed.port,
+            originFormPath: origin
+        )
+    }
+
+    /// Parses an absolute http(s) URL without ever re-encoding percent escapes that are
+    /// already present. Foundation's `URL(string:)` re-encodes existing `%XX` sequences
+    /// (turning `%7B` into `%257B`) as soon as the string contains any character that is
+    /// not allowed in a URL (such as `|`, a space, or a non-ASCII character). That silently
+    /// corrupts every other query parameter on the way to the upstream server.
+    public struct ParsedAbsoluteURL: Equatable, Sendable {
+        public let scheme: String
+        public let host: String
+        public let port: UInt16
+        public let path: String
+        public let query: String
+    }
+
+    public static func parseAbsoluteURL(_ raw: String) -> ParsedAbsoluteURL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Fast path: Foundation's own parser is authoritative for userinfo, IPv6 brackets,
+        // default ports and the like. It is only unsafe when the input contains any character
+        // it considers invalid — in that case it re-encodes *every* existing `%XX` escape in
+        // the whole URL (turning `%7B` into `%257B`), corrupting unrelated parameters.
+        if !containsURLUnsafeCharacters(trimmed),
+           let components = URLComponents(string: trimmed),
+           let scheme = components.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"),
+           let host = components.host,
+           !host.isEmpty {
+            var path = components.percentEncodedPath
+            if path.isEmpty { path = "/" }
+            let rawPort = components.port ?? Int(scheme == "https" ? 443 : 80)
+            guard let port = UInt16(exactly: rawPort), port > 0 else { return nil }
+            return ParsedAbsoluteURL(
+                scheme: scheme,
+                host: host,
+                port: port,
+                path: path,
+                query: components.percentEncodedQuery ?? ""
+            )
+        }
+
+        guard let schemeEnd = trimmed.range(of: "://") else { return nil }
+        let scheme = trimmed[..<schemeEnd.lowerBound].lowercased()
+        guard scheme == "http" || scheme == "https" else { return nil }
+        var rest = String(trimmed[schemeEnd.upperBound...])
+        if let hash = rest.firstIndex(of: "#") {
+            rest = String(rest[..<hash])
+        }
+        var authority = rest
+        var pathAndQuery = ""
+        if let slash = rest.firstIndex(of: "/") {
+            authority = String(rest[..<slash])
+            pathAndQuery = String(rest[slash...])
+        } else if let question = rest.firstIndex(of: "?") {
+            authority = String(rest[..<question])
+            pathAndQuery = "/" + String(rest[question...])
+        }
+        // 丢弃可能存在的 userinfo（`user:pass@host`）。
+        if let at = authority.lastIndex(of: "@") {
+            authority = String(authority[authority.index(after: at)...])
+        }
+        guard !authority.isEmpty else { return nil }
+        let hostAndPort: (host: String, port: UInt16)
+        do {
+            hostAndPort = try HTTPMessageParser.splitHostAndPort(
+                authority,
+                defaultPort: scheme == "https" ? 443 : 80
+            )
+        } catch {
             return nil
         }
-        let port = UInt16(url.port ?? (scheme == "https" ? 443 : 80))
-        var path = url.path(percentEncoded: true)
+        guard !hostAndPort.host.isEmpty else { return nil }
+
+        var path = pathAndQuery
+        var query = ""
+        if let question = path.firstIndex(of: "?") {
+            query = String(path[path.index(after: question)...])
+            path = String(path[..<question])
+        }
         if path.isEmpty { path = "/" }
-        let query = url.query(percentEncoded: true).flatMap { $0.isEmpty ? nil : $0 }
-        let origin = path + (query.map { "?" + $0 } ?? "")
-        return ResolvedRequestTarget(scheme: scheme, host: host, port: port, originFormPath: origin)
+
+        return ParsedAbsoluteURL(
+            scheme: scheme,
+            host: hostAndPort.host,
+            port: hostAndPort.port,
+            path: sanitizeURLComponent(path, allowed: urlPathAllowed),
+            query: sanitizeURLComponent(query, allowed: urlQueryAllowed)
+        )
+    }
+
+    /// True when the string contains any character that Foundation would treat as invalid
+    /// inside a URL and therefore escape (which also re-escapes existing `%XX` sequences).
+    private static func containsURLUnsafeCharacters(_ value: String) -> Bool {
+        for scalar in value.unicodeScalars {
+            if scalar.value <= 0x20 || scalar.value >= 0x7F {
+                return true
+            }
+            if urlStrictAllowed.contains(scalar) { continue }
+            if scalar == "%" { continue }
+            return true
+        }
+        return false
+    }
+
+    private static let urlStrictAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:/?#[]@!$&'()*+,;="
+    )
+
+    private static let urlPathAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/%"
+    )
+
+    private static let urlQueryAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?%"
+    )
+
+    /// Percent-encodes every byte that is not allowed while leaving valid existing `%XX`
+    /// escape sequences exactly as they were. A lone `%` is escaped to `%25`.
+    static func sanitizeURLComponent(_ text: String, allowed: CharacterSet) -> String {
+        guard !text.isEmpty else { return text }
+        let scalars = Array(text.unicodeScalars)
+        var out = String()
+        out.reserveCapacity(text.count)
+        var index = 0
+        while index < scalars.count {
+            let scalar = scalars[index]
+            if scalar == "%" {
+                if index + 2 < scalars.count,
+                   isHexDigit(scalars[index + 1]),
+                   isHexDigit(scalars[index + 2]) {
+                    out.unicodeScalars.append(scalar)
+                    out.unicodeScalars.append(scalars[index + 1])
+                    out.unicodeScalars.append(scalars[index + 2])
+                    index += 3
+                    continue
+                }
+                out += "%25"
+                index += 1
+                continue
+            }
+            if allowed.contains(scalar) {
+                out.unicodeScalars.append(scalar)
+                index += 1
+                continue
+            }
+            for byte in String(scalar).utf8 {
+                out += String(format: "%%%02X", byte)
+            }
+            index += 1
+        }
+        return out
+    }
+
+    private static func isHexDigit(_ scalar: Unicode.Scalar) -> Bool {
+        (scalar.value >= 48 && scalar.value <= 57)
+            || (scalar.value >= 65 && scalar.value <= 70)
+            || (scalar.value >= 97 && scalar.value <= 102)
     }
 
     // MARK: - Query
@@ -344,11 +497,31 @@ public enum ComposeRequestCodec {
         }
     }
 
+    /// Characters that can stay literal inside a query / form key. `&`, `=`, `#`, a lone `%`,
+    /// whitespace, control characters and non-ASCII characters are always escaped so an
+    /// edited key never breaks the surrounding parameter list.
+    private static let pairKeyAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$'()*+,;:@/?[]|"
+    )
+
+    /// Same idea for values: `=` and `&` are escaped, while `+`, brackets, `|`, etc. that can
+    /// legitimately appear in legacy request bodies are kept exactly as the user typed them.
+    private static let pairValueAllowed = CharacterSet(
+        charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$'()*+,;:@/?[]|"
+    )
+
+    /// Serializes key/value pairs back into `a=1&b=2` form. Existing percent escapes (for
+    /// example `%7B%22...` carried over from the original request) are preserved untouched
+    /// so an unedited parameter round-trips byte for byte, while a newly typed value with
+    /// `&`, spaces, non-ASCII characters or a lone `%` is safely encoded instead of
+    /// corrupting the rest of the parameters sent to the server.
     private static func serializePairs(_ pairs: [ReplayKeyValuePair]) -> String {
         pairs.compactMap { pair -> String? in
-            let key = pair.key
+            let key = sanitizeURLComponent(pair.key, allowed: pairKeyAllowed)
             guard !key.isEmpty else { return nil }
-            return pair.value.isEmpty ? key : "\(key)=\(pair.value)"
+            guard !pair.value.isEmpty else { return key }
+            let value = sanitizeURLComponent(pair.value, allowed: pairValueAllowed)
+            return "\(key)=\(value)"
         }
         .joined(separator: "&")
     }

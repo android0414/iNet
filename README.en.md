@@ -15,7 +15,7 @@
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-149%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · **English** · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -160,7 +160,7 @@ git clone https://github.com/<your-org>/iNet.git
 cd iNet
 
 make build          # debug build
-make test           # run all tests (142)
+make test           # run all tests (149)
 make app            # build dist/iNet.app
 make dmg            # build dist/iNet-<version>.dmg
 ```
@@ -206,7 +206,7 @@ make dmg            # build dist/iNet-<version>.dmg
 | Networking | POSIX sockets, SecureTransport, hand-written HTTP/1.1 parser |
 | Concurrency | GCD, Swift Concurrency, Combine, Actors |
 | MCP | Hand-rolled Streamable HTTP + JSON-RPC 2.0 server (no third-party dependencies) |
-| Tests | Swift Testing (142 tests / 23 suites) |
+| Tests | Swift Testing (149 tests / 23 suites) |
 
 Repository layout:
 
@@ -239,7 +239,7 @@ docs/                            # Docs and screenshots
 Issues and PRs are welcome!
 
 1. Fork the repo and create a feature branch
-2. Run `make test` before submitting (all 142 tests must pass)
+2. Run `make test` before submitting (all 149 tests must pass)
 3. If you change the UI, run `./scripts/generate-design-shots.sh` to refresh screenshots
 4. Open a PR describing the motivation and how it was verified
 

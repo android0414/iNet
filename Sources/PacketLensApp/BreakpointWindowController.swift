@@ -34,8 +34,27 @@ final class BreakpointWindowController: NSObject, NSWindowDelegate {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// 主窗口关闭或应用退出时调用：先按 Abort 释放挂起请求，再关闭窗口。
+    func close() {
+        model?.abortPendingBreakpointsOnWindowClose()
+        window?.close()
+    }
+
     func hide() {
+        // 兜底：如果断点窗口被隐藏时仍有等待处理的断点请求，按 Abort 处理，避免客户端一直
+        // 处于 loading，也避免代理线程一直阻塞在断点信号量上。
+        if model?.pendingBreakpoints.isEmpty == false {
+            model?.abortPendingBreakpointsOnWindowClose()
+        }
         window?.orderOut(nil)
+    }
+
+    /// 用户点击窗口标题栏关闭按钮（红叉）或按 ⌘W 关闭断点窗口时，
+    /// 所有等待中的断点请求按 Abort 废弃，客户端立即收到 502 并结束 loading。
+    nonisolated func windowWillClose(_ notification: Notification) {
+        Task { @MainActor [weak self] in
+            self?.model?.abortPendingBreakpointsOnWindowClose()
+        }
     }
 
     private func createWindow(model: AppModel) {

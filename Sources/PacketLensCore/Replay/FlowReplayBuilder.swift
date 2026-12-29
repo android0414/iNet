@@ -28,12 +28,10 @@ public enum FlowReplayBuilder {
     ]
 
     public static func urlRequest(for flow: CaptureFlow) throws -> URLRequest {
-        guard flow.kind != .tunnel, let url = URL(string: flow.url) else {
+        guard flow.kind != .tunnel else {
             throw FlowReplayError.unsupportedFlow
         }
-        guard url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" else {
-            throw FlowReplayError.invalidURL(flow.url)
-        }
+        let url = try safeURL(from: flow.url)
         guard !flow.request.body.isTruncated else {
             throw FlowReplayError.truncatedBody
         }
@@ -109,11 +107,7 @@ public enum FlowReplayBuilder {
         headers: [HTTPHeader],
         body: Data
     ) throws -> URLRequest {
-        guard let url = URL(string: urlString),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw FlowReplayError.invalidURL(urlString)
-        }
+        let url = try safeURL(from: urlString)
         var request = URLRequest(url: url)
         request.httpMethod = method.isEmpty ? "GET" : method
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -136,11 +130,7 @@ public enum FlowReplayBuilder {
         headersText: String,
         bodyText: String
     ) throws -> URLRequest {
-        guard let url = URL(string: urlString),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" else {
-            throw FlowReplayError.invalidURL(urlString)
-        }
+        let url = try safeURL(from: urlString)
         var request = URLRequest(url: url)
         request.httpMethod = method.isEmpty ? "GET" : method
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -156,6 +146,29 @@ public enum FlowReplayBuilder {
             request.httpBody = Data(bodyText.utf8)
         }
         return request
+    }
+
+    /// Builds a `URL` from an arbitrary user-supplied string without letting Foundation
+    /// double-encode percent escapes that are already part of the URL. Foundation's
+    /// `URL(string:)` re-encodes every existing `%XX` (e.g. `%7B` → `%257B`) when the
+    /// string also contains characters it considers invalid (`|`, a space, non-ASCII ...),
+    /// which would corrupt the parameters sent to the server.
+    public static func safeURL(from urlString: String) throws -> URL {
+        guard let parsed = ComposeRequestCodec.parseAbsoluteURL(urlString) else {
+            throw FlowReplayError.invalidURL(urlString)
+        }
+        let authority: String
+        let defaultPort: UInt16 = parsed.scheme == "https" ? 443 : 80
+        let displayHost = parsed.host.contains(":") && !parsed.host.hasPrefix("[")
+            ? "[\(parsed.host)]"
+            : parsed.host
+        authority = parsed.port == defaultPort ? displayHost : "\(displayHost):\(parsed.port)"
+        let queryPart = parsed.query.isEmpty ? "" : "?" + parsed.query
+        let sanitized = "\(parsed.scheme)://\(authority)\(parsed.path)\(queryPart)"
+        guard let url = URL(string: sanitized) else {
+            throw FlowReplayError.invalidURL(urlString)
+        }
+        return url
     }
 
     private static func shellQuote(_ value: String) -> String {

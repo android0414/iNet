@@ -21,6 +21,11 @@ struct BreakpointResolvedRecord: Identifiable, Equatable {
     let item: BreakpointPendingItem
     let action: BreakpointAction
     let resolvedAt: Date
+    /// The request as the user left it in the breakpoint editor. Used so the already
+    /// resolved row shows what was actually sent upstream instead of the pre-edit values.
+    let editedRequest: BreakpointRequestEdit?
+    /// Same for the response: what was actually sent back to the client.
+    let editedResponse: BreakpointResponseEdit?
 }
 
 struct BreakpointPrefill: Equatable {
@@ -1197,6 +1202,10 @@ final class AppModel: ObservableObject {
     func setBreakpointToolEnabled(_ enabled: Bool) {
         breakpointConfig.isEnabled = enabled
         persistBreakpointConfig()
+        // 关闭断点工具时把已经暂停等待的请求按 Abort 释放，避免它们一直卡在 loading。
+        if !enabled, !pendingBreakpoints.isEmpty {
+            abortPendingBreakpointsOnWindowClose()
+        }
     }
 
     func setBreakpointRuleEnabled(id: UUID, enabled: Bool) {
@@ -1255,7 +1264,9 @@ final class AppModel: ObservableObject {
             id: id,
             item: item,
             action: action,
-            resolvedAt: Date()
+            resolvedAt: Date(),
+            editedRequest: requestEdit,
+            editedResponse: responseEdit
         )
         // 同一笔交易在 Request 断点后还会继续进入 Response 断点，只保留最新一行。
         resolvedBreakpoints.removeAll { $0.item.sequence == item.sequence }
@@ -1302,6 +1313,36 @@ final class AppModel: ObservableObject {
             }
             BreakpointWindowController.shared.hide()
         }
+    }
+
+    /// 断点窗口被用户关闭时调用：把所有等待中的断点请求按 Abort 处理，
+    /// 让代理会话解除阻塞、客户端收到 502 并结束 loading，不留下悬挂的线程或信号量。
+    func abortPendingBreakpointsOnWindowClose() {
+        let pending = pendingBreakpoints.isEmpty ? breakpointController.pendingItems() : pendingBreakpoints
+        let hasPending = !pending.isEmpty || expectsResponseBreakpoint
+        guard hasPending else { return }
+        expectsResponseBreakpoint = false
+        breakpointAutoCloseTask?.cancel()
+        breakpointAutoCloseTask = nil
+        // 记录被中止的断点，之后重新打开断点窗口仍能看到这些请求被「已放弃」。
+        for item in pending {
+            let record = BreakpointResolvedRecord(
+                id: item.id,
+                item: item,
+                action: .abort,
+                resolvedAt: Date(),
+                editedRequest: nil,
+                editedResponse: nil
+            )
+            resolvedBreakpoints.removeAll { $0.item.sequence == item.sequence }
+            resolvedBreakpoints.append(record)
+        }
+        if resolvedBreakpoints.count > 60 {
+            resolvedBreakpoints.removeFirst(resolvedBreakpoints.count - 60)
+        }
+        pendingBreakpoints = []
+        // cancelAll 会把每个挂起项设为 .abort 并 signal 信号量，代理线程随即返回错误响应。
+        breakpointController.cancelAll()
     }
 
     func clearResolvedBreakpoints() {

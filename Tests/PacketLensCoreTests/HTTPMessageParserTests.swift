@@ -62,6 +62,19 @@ struct HTTPMessageParserTests {
         #expect(text.hasSuffix("\r\n\r\nabc"))
     }
 
+    @Test func absoluteTargetWithRawCharactersKeepsExistingPercentEscapes() throws {
+        // `|` is not a valid URL character; Foundation would otherwise re-encode the
+        // already-escaped `%7B` into `%257B` and corrupt every other parameter.
+        let rawTarget = "http://api.example.com/v1/items?pagingParams=%7B%22page%22%3A1%7D&tag=a|b&q=%E4%B8%AD%E6%96%87"
+        let raw = "GET \(rawTarget) HTTP/1.1\r\nHost: api.example.com\r\n\r\n"
+        let head = try HTTPMessageParser.parseRequestHead(Data(raw.utf8))
+        let target = try HTTPMessageParser.resolveRequestTarget(head)
+        #expect(target.originFormPath.contains("pagingParams=%7B%22page%22%3A1%7D"))
+        #expect(target.originFormPath.contains("tag=a%7Cb"))
+        #expect(target.originFormPath.contains("q=%E4%B8%AD%E6%96%87"))
+        #expect(!target.originFormPath.contains("%257B"))
+    }
+
     @Test func responseBodyHonorsContentLengthAndLimit() {
         let body = HTTPMessageParser.responseBody(
             from: Data("hello world".utf8),

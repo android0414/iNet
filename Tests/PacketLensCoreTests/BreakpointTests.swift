@@ -142,6 +142,66 @@ struct BreakpointTests {
         #expect(ComposeRequestCodec.parseRawRequest("not a valid raw message", fallbackURL: "http://a.com") == nil)
     }
 
+    @Test func codecKeepsExistingPercentEscapesWhenResolvingURLs() throws {
+        // A raw `|` (kept as-is by older clients) must not cause Foundation to re-encode
+        // the already-escaped JSON parameter into `%257B...`.
+        let url = "http://api.example.com/v1/items?pagingParams=%7B%22page%22%3A1%7D&tag=a|b&q=%E4%B8%AD"
+        let target = try #require(ComposeRequestCodec.resolvedTarget(from: url))
+        #expect(target.host == "api.example.com")
+        #expect(target.port == 80)
+        #expect(target.originFormPath.contains("pagingParams=%7B%22page%22%3A1%7D"))
+        #expect(target.originFormPath.contains("tag=a%7Cb"))
+        #expect(target.originFormPath.contains("q=%E4%B8%AD"))
+        #expect(!target.originFormPath.contains("%257B"))
+
+        // A plain URL still resolves exactly as before.
+        let plain = try #require(ComposeRequestCodec.resolvedTarget(from: "https://example.com:8443/a/b?x=1&y=2"))
+        #expect(plain.scheme == "https")
+        #expect(plain.port == 8443)
+        #expect(plain.originFormPath == "/a/b?x=1&y=2")
+    }
+
+    @Test func codecEncodesEditedQueryAndFormValuesWithoutBreakingContract() throws {
+        let url = "http://api.example.com/v1/items?page=1&pagingParams=%7B%22a%22%3A1%7D"
+        var pairs = ComposeRequestCodec.queryPairs(from: url)
+        #expect(pairs.map(\.key) == ["page", "pagingParams"])
+        pairs[0].value = "2"
+        pairs.append(ReplayKeyValuePair(key: "q", value: "hello world"))
+        pairs.append(ReplayKeyValuePair(key: "tag", value: "a&b=c"))
+        let rebuilt = ComposeRequestCodec.url(url, replacingQueryPairs: pairs)
+        #expect(rebuilt.contains("page=2"))
+        #expect(rebuilt.contains("pagingParams=%7B%22a%22%3A1%7D"))
+        #expect(!rebuilt.contains("%257B"))
+        #expect(rebuilt.contains("q=hello%20world"))
+        #expect(rebuilt.contains("tag=a%26b%3Dc"))
+
+        // Unedited form parameters round-trip byte for byte.
+        let form = "page=1&pagingParams=%7B%22session_id%22%3A%22abc%22%7D&flag"
+        let formPairs = ComposeRequestCodec.formPairs(from: form)
+        #expect(ComposeRequestCodec.formBody(from: formPairs) == form)
+
+        // Edited form values get encoded so `&`/`=`/spaces cannot split the body.
+        var editedForm = formPairs
+        editedForm.append(ReplayKeyValuePair(key: "note", value: "a&b=中文 词"))
+        let serialized = ComposeRequestCodec.formBody(from: editedForm)
+        #expect(serialized.contains("pagingParams=%7B%22session_id%22%3A%22abc%22%7D"))
+        #expect(serialized.contains("note=a%26b%3D%E4%B8%AD%E6%96%87%20%E8%AF%8D"))
+    }
+
+    @Test func replayBuilderDoesNotDoubleEncodeSpecialCharactersInURL() throws {
+        let urlString = "http://api.example.com/v1/items?pagingParams=%7B%22page%22%3A1%7D&tag=a|b"
+        let request = try FlowReplayBuilder.buildRequest(
+            method: "GET",
+            urlString: urlString,
+            headers: [],
+            body: Data()
+        )
+        let absolute = try #require(request.url?.absoluteString)
+        #expect(absolute.contains("pagingParams=%7B%22page%22%3A1%7D"))
+        #expect(absolute.contains("tag=a%7Cb"))
+        #expect(!absolute.contains("%257B"))
+    }
+
     @Test func responseRawCodecRoundTripsStatusHeadersAndBody() throws {
         let raw = ComposeRequestCodec.rawResponseText(
             statusCode: 201,
@@ -260,6 +320,9 @@ struct BreakpointTests {
         #expect(responseItem.phase == .response)
         #expect(responseItem.responseStatusCode == 200)
         #expect(responseItem.responseBodyText == "{\"message\":\"ok\"}")
+        // Response 阶段应看到 Request 断点里改过的请求体，而不是原始请求体。
+        #expect(responseItem.bodyText == "original=2")
+        #expect(responseItem.requestHeaders.firstValue(named: "X-Breakpoint") == "request")
 
         let editedResponseHeaders = ComposeRequestCodec.replacingHeader(
             responseItem.responseHeaders,
@@ -285,6 +348,74 @@ struct BreakpointTests {
         #expect(flow.statusCode == 201)
         #expect(flow.request.body.utf8Text == "original=2")
         #expect(flow.response?.body.utf8Text == "{\"message\":\"patched\"}")
+    }
+
+    @Test func proxyRequestBreakpointEditedQueryReachesUpstreamIntact() async throws {
+        let origin = try startOriginServer(responseBody: "{\"message\":\"ok\"}")
+        defer { Darwin.close(origin.listenFD) }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensBreakpointQueryTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BreakpointRuleStore(fileURL: directory.appendingPathComponent("breakpoints.json"))
+        try store.update(
+            BreakpointConfiguration(
+                isEnabled: true,
+                rules: [
+                    BreakpointRule(
+                        name: "query-edit",
+                        matchPattern: "127.0.0.1",
+                        breakOnRequest: true,
+                        breakOnResponse: false
+                    )
+                ]
+            )
+        )
+        let controller = BreakpointController(store: store)
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            breakpointController: controller,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+        defer { Darwin.close(clientFD) }
+
+        // The original request already contains a percent-encoded JSON value and a raw `|`.
+        let originalTarget = "/items?pagingParams=%7B%22page%22%3A1%7D&tag=a|b&count=1"
+        let request = "GET http://127.0.0.1:\(origin.port)\(originalTarget) HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request.utf8))
+
+        let requestItems = await waitForPending(controller, count: 1)
+        let requestItem = try #require(requestItems.first)
+
+        // The editor shows the original URL; the user edits one parameter to a value with
+        // characters that must be percent-encoded, plus a fresh JSON parameter.
+        let editedURL = "http://127.0.0.1:\(origin.port)/items?pagingParams=%7B%22page%22%3A2%7D&tag=hello world&count=1"
+        let edit = BreakpointRequestEdit(
+            method: "GET",
+            url: editedURL,
+            headers: requestItem.requestHeaders,
+            body: Data()
+        )
+        #expect(controller.resolve(id: requestItem.id, action: .proceed, requestEdit: edit))
+
+        _ = try readUntilEOF(fd: clientFD)
+        _ = try await firstTerminalFlow(from: flowStream)
+
+        let capturedHead = try #require(origin.capturedHead())
+        #expect(capturedHead.target.contains("pagingParams=%7B%22page%22%3A2%7D"))
+        #expect(capturedHead.target.contains("tag=hello%20world"))
+        #expect(!capturedHead.target.contains("%257B"))
     }
 
     @Test func proxyResponseBreakpointAlsoAppliesToMapLocalResponses() async throws {
@@ -571,6 +702,74 @@ struct BreakpointTests {
         #expect(flow.errorMessage?.contains("断点") == true)
     }
 
+    @Test func cancellingPendingBreakpointsReleasesClientWithBadGateway() async throws {
+        let origin = try startOriginServer(responseBody: "{\"message\":\"ok\"}")
+        defer { Darwin.close(origin.listenFD) }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensBreakpointCloseTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BreakpointRuleStore(fileURL: directory.appendingPathComponent("breakpoints.json"))
+        try store.update(
+            BreakpointConfiguration(
+                isEnabled: true,
+                rules: [
+                    BreakpointRule(
+                        name: "close-abort",
+                        matchPattern: "127.0.0.1",
+                        breakOnRequest: true,
+                        breakOnResponse: true
+                    )
+                ]
+            )
+        )
+        let controller = BreakpointController(store: store)
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            breakpointController: controller,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+        defer { Darwin.close(clientFD) }
+
+        let request = "GET http://127.0.0.1:\(origin.port)/close HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request.utf8))
+
+        let pending = await waitForPending(controller, count: 1)
+        #expect(pending.count == 1)
+
+        // Simulates the user closing the breakpoint window (⌘W / red close button).
+        controller.cancelAll()
+        #expect(controller.pendingItems().isEmpty)
+
+        let responseText = String(decoding: try readUntilEOF(fd: clientFD), as: UTF8.self)
+        #expect(responseText.contains("HTTP/1.1 502 Bad Gateway"))
+        let flow = try await firstTerminalFlow(from: flowStream)
+        #expect(flow.state == .failed)
+        #expect(flow.errorMessage?.contains("断点") == true)
+
+        // The proxy is still usable: a new connection still goes through.
+        let clientFD2 = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD2, receive: 5, send: 5)
+        defer { Darwin.close(clientFD2) }
+        let request2 = "GET http://127.0.0.1:\(origin.port)/after HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD2, data: Data(request2.utf8))
+        let pending2 = await waitForPending(controller, count: 1)
+        #expect(pending2.count == 1)
+        controller.cancelAll()
+        _ = try readUntilEOF(fd: clientFD2)
+    }
+
     // MARK: - Helpers
 
     private func makeBreakpointConfiguration() -> ProxyConfiguration {
@@ -623,6 +822,7 @@ struct BreakpointTests {
     private final class BodyBox: @unchecked Sendable {
         private let lock = NSLock()
         private var value: Data?
+        private var head: ParsedHTTPRequestHead?
 
         func store(_ data: Data) {
             lock.lock()
@@ -635,11 +835,28 @@ struct BreakpointTests {
             defer { lock.unlock() }
             return value
         }
+
+        func storeHead(_ head: ParsedHTTPRequestHead) {
+            lock.lock()
+            self.head = head
+            lock.unlock()
+        }
+
+        func loadHead() -> ParsedHTTPRequestHead? {
+            lock.lock()
+            defer { lock.unlock() }
+            return head
+        }
     }
 
     private func startOriginServer(
         responseBody: String
-    ) throws -> (listenFD: Int32, port: UInt16, capturedRequestBody: @Sendable () -> String?) {
+    ) throws -> (
+        listenFD: Int32,
+        port: UInt16,
+        capturedRequestBody: @Sendable () -> String?,
+        capturedHead: @Sendable () -> ParsedHTTPRequestHead?
+    ) {
         let listener = try SocketSupport.makeListenSocket(host: "127.0.0.1", port: 0)
         SocketSupport.setNonBlocking(fd: listener.fd, enabled: false)
         let listenFD = listener.fd
@@ -667,13 +884,19 @@ struct BreakpointTests {
                     }
                 }
                 bodyBox.store(body)
+                bodyBox.storeHead(head)
                 try SocketSupport.sendAll(fd: client, data: Data(responseHead.utf8) + responseData)
             } catch {
                 // Assertions in the test report the actual proxy failure.
             }
         }
 
-        return (listenFD, listener.port, { bodyBox.load().map { String(decoding: $0, as: UTF8.self) } })
+        return (
+            listenFD,
+            listener.port,
+            { bodyBox.load().map { String(decoding: $0, as: UTF8.self) } },
+            { bodyBox.loadHead() }
+        )
     }
 }
 

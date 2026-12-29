@@ -40,11 +40,22 @@ struct ProxyConfigurationTests {
             JSONSerialization.jsonObject(with: data) as? [String: Any]
         )
         legacyObject.removeValue(forKey: "allowLANConnections")
+        legacyObject.removeValue(forKey: "upstreamRetryCount")
         let legacyData = try JSONSerialization.data(withJSONObject: legacyObject)
         let legacy = try JSONDecoder().decode(ProxyConfiguration.self, from: legacyData)
         #expect(legacy.port == 9091)
         #expect(legacy.allowLANConnections)
         #expect(legacy.listenHost == "0.0.0.0")
+        // 旧配置缺少重试字段时默认不重试，保持上游失败原样上报。
+        #expect(legacy.upstreamRetryCount == 0)
+        #expect(ProxyConfiguration().upstreamRetryCount == 0)
+
+        let withRetries = ProxyConfiguration(port: 9092, upstreamRetryCount: 3)
+        #expect(withRetries.upstreamRetryCount == 3)
+        let retryData = try JSONEncoder().encode(withRetries)
+        let retryDecoded = try JSONDecoder().decode(ProxyConfiguration.self, from: retryData)
+        #expect(retryDecoded.upstreamRetryCount == 3)
+        #expect(ProxyConfiguration(upstreamRetryCount: -5).upstreamRetryCount == 0)
     }
 
     @Test func lanAddressResolverExcludesLoopbackAndDuplicates() {

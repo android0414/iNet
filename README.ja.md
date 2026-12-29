@@ -17,7 +17,7 @@
 [![UI](https://img.shields.io/badge/UI-SwiftUI%20%2B%20AppKit-2F73BD)](https://developer.apple.com/swiftui/)
 [![Version](https://img.shields.io/badge/Version-0.3.56-blue)](https://github.com/android0414/iNet)
 [![Free & Open Source](https://img.shields.io/badge/Free%20%26%20Open%20Source-2EA44F?logo=opensourceinitiative&logoColor=white)](./LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-142%20passing-brightgreen)](https://github.com/android0414/iNet)
+[![Tests](https://img.shields.io/badge/Tests-149%20passing-brightgreen)](https://github.com/android0414/iNet)
 
 [中文](./README.md) · [English](./README.en.md) · **日本語** · [한국어](./README.ko.md) · [Deutsch](./README.de.md) · [Français](./README.fr.md)
 
@@ -160,7 +160,7 @@ git clone https://github.com/android0414/iNet.git
 cd iNet
 
 make build          # デバッグビルド
-make test           # 全テスト実行（142 件）
+make test           # 全テスト実行（149 件）
 make app            # dist/iNet.app を生成
 make dmg            # dist/iNet-<version>.dmg を生成
 ```
@@ -206,7 +206,7 @@ make dmg            # dist/iNet-<version>.dmg を生成
 | ネットワーク | POSIX ソケット、SecureTransport、自作 HTTP/1.1 パーサー |
 | 並行処理 | GCD、Swift Concurrency、Combine、Actor |
 | MCP | 自作 Streamable HTTP + JSON-RPC 2.0 サーバー（サードパーティ依存なし） |
-| テスト | Swift Testing（142 件 / 23 スイート） |
+| テスト | Swift Testing（149 件 / 23 スイート） |
 
 リポジトリ構成：
 
@@ -239,7 +239,7 @@ docs/                            # ドキュメントとスクリーンショッ
 Issue と PR を歓迎します！
 
 1. リポジトリをフォークし機能ブランチを作成
-2. 提出前に `make test` を実行（142 件すべて通過すること）
+2. 提出前に `make test` を実行（149 件すべて通過すること）
 3. UI を変更した場合は `./scripts/generate-design-shots.sh` でスクリーンショットを更新
 4. 変更の動機と検証方法を書いて PR を作成
 

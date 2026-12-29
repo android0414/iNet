@@ -115,20 +115,20 @@ public enum HTTPMessageParser {
         let lowerTarget = head.target.lowercased()
 
         if lowerTarget.hasPrefix("http://") || lowerTarget.hasPrefix("https://") {
-            guard let components = URLComponents(string: head.target),
-                  let scheme = components.scheme?.lowercased(),
-                  let host = components.host,
-                  !host.isEmpty else {
+            guard let parsed = ComposeRequestCodec.parseAbsoluteURL(head.target) else {
                 throw HTTPParseError.invalidTarget(head.target)
             }
-            let defaultPort: UInt16 = scheme == "https" ? 443 : 80
-            let port = UInt16(components.port ?? Int(defaultPort))
-            var originPath = components.percentEncodedPath
+            var originPath = parsed.path
             if originPath.isEmpty { originPath = "/" }
-            if let query = components.percentEncodedQuery {
-                originPath += "?" + query
+            if !parsed.query.isEmpty {
+                originPath += "?" + parsed.query
             }
-            return ResolvedRequestTarget(scheme: scheme, host: host, port: port, originFormPath: originPath)
+            return ResolvedRequestTarget(
+                scheme: parsed.scheme,
+                host: parsed.host,
+                port: parsed.port,
+                originFormPath: originPath
+            )
         }
 
         guard let hostHeader = head.headers.firstValue(named: "Host") else {

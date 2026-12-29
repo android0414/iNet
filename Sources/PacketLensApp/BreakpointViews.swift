@@ -490,7 +490,10 @@ struct BreakpointWindowView: View {
             result.append(
                 BreakpointWindowRow(
                     id: record.id,
-                    item: record.item,
+                    item: record.item.applyingEdits(
+                        requestEdit: record.editedRequest,
+                        responseEdit: record.editedResponse
+                    ),
                     isPending: false,
                     action: record.action
                 )

@@ -244,12 +244,20 @@ public struct CaptureFlow: Codable, Hashable, Identifiable, Sendable {
     }
 
     public var queryParameters: [HTTPQueryParameter] {
-        guard kind != .tunnel,
-              let components = URLComponents(string: url),
-              let items = components.queryItems else {
+        guard kind != .tunnel else { return [] }
+        // Parse the query string ourselves with the same non-double-encoding rules used by
+        // the request editor. Foundation's `URLComponents` re-encodes existing `%XX` escapes
+        // when the URL also contains a raw `|`, space or non-ASCII character, which would show
+        // corrupted values (e.g. `%257B...`) in Query / HAR / MCP output.
+        guard let rawQuery = ComposeRequestCodec.queryString(from: url), !rawQuery.isEmpty else {
             return []
         }
-        return items.map { HTTPQueryParameter(name: $0.name, value: $0.value ?? "") }
+        return ComposeRequestCodec.queryPairs(from: url).map { pair in
+            HTTPQueryParameter(
+                name: pair.key.removingPercentEncoding ?? pair.key,
+                value: pair.value.removingPercentEncoding ?? pair.value
+            )
+        }
     }
 
     public var contentCategory: ContentCategory {

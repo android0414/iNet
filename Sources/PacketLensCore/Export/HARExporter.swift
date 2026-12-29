@@ -139,7 +139,13 @@ public enum HARExporter {
     }
 
     private static func queryItems(for url: String) -> [[String: String]] {
-        guard let components = URLComponents(string: url), let items = components.queryItems else { return [] }
-        return items.map { ["name": $0.name, "value": $0.value ?? ""] }
+        // Use the shared parser so a URL with raw `|`/spaces/non-ASCII does not get its
+        // already-escaped parameters double-encoded in the exported HAR.
+        ComposeRequestCodec.queryPairs(from: url).map { pair in
+            [
+                "name": pair.key.removingPercentEncoding ?? pair.key,
+                "value": pair.value.removingPercentEncoding ?? pair.value
+            ]
+        }
     }
 }

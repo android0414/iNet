@@ -32,16 +32,30 @@ enum SensitiveMasking {
     }
 
     static func maskedURL(_ urlString: String) -> String {
-        guard var components = URLComponents(string: urlString), let items = components.queryItems else {
+        // Do not let Foundation re-encode existing `%XX` escapes in the query (it does so
+        // whenever the URL contains a raw `|`, space or non-ASCII character). Mask only the
+        // sensitive parameter values while keeping every other parameter byte-for-byte.
+        guard let parsed = ComposeRequestCodec.parseAbsoluteURL(urlString) else {
             return urlString
         }
-        components.queryItems = items.map { item in
-            let lowerName = item.name.lowercased()
+        let pairs = ComposeRequestCodec.queryPairs(from: urlString).map { pair -> ReplayKeyValuePair in
+            let lowerName = pair.key.lowercased()
             let isSensitive = sensitiveQueryTokens.contains { lowerName.contains($0.lowercased()) }
-            return URLQueryItem(name: item.name, value: isSensitive ? "••••" : item.value)
+            return ReplayKeyValuePair(
+                key: pair.key,
+                value: isSensitive ? "••••" : pair.value
+            )
         }
-        let masked = components.string ?? urlString
-        return masked
+        let serialized = pairs.map { pair in
+            pair.value.isEmpty ? pair.key : "\(pair.key)=\(pair.value)"
+        }.joined(separator: "&")
+        let queryPart = serialized.isEmpty ? "" : "?" + serialized
+        let defaultPort: UInt16 = parsed.scheme == "https" ? 443 : 80
+        let displayHost = parsed.host.contains(":") && !parsed.host.hasPrefix("[")
+            ? "[\(parsed.host)]"
+            : parsed.host
+        let authority = parsed.port == defaultPort ? displayHost : "\(displayHost):\(parsed.port)"
+        return "\(parsed.scheme)://\(authority)\(parsed.path)\(queryPart)"
             .replacingOccurrences(of: "%E2%80%A2", with: "•")
             .replacingOccurrences(of: "%e2%80%a2", with: "•")
     }
@@ -54,17 +68,19 @@ enum SensitiveMasking {
 
     static func maskedPath(_ path: String) -> String {
         let normalized = path.isEmpty ? "/" : (path.hasPrefix("/") ? path : "/" + path)
-        guard var components = URLComponents(string: "http://placeholder" + normalized) else {
-            return path
-        }
-        if let items = components.queryItems {
-            components.queryItems = items.map { item in
-                URLQueryItem(name: item.name, value: maskedQueryValue(name: item.name, value: item.value ?? ""))
-            }
-        }
-        let encodedPath = components.percentEncodedPath.isEmpty ? "/" : components.percentEncodedPath
-        let query = components.percentEncodedQuery.map { "?" + $0 } ?? ""
-        return (encodedPath + query)
+        let questionIndex = normalized.firstIndex(of: "?")
+        let encodedPath = questionIndex.map { String(normalized[..<$0]) } ?? normalized
+        let rawQuery = questionIndex.map { String(normalized[normalized.index(after: $0)...]) } ?? ""
+        guard !rawQuery.isEmpty else { return encodedPath }
+        let maskedQuery = rawQuery.split(separator: "&", omittingEmptySubsequences: false).map { part -> String in
+            let pieces = part.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+            let name = String(pieces.first ?? "")
+            guard pieces.count > 1 else { return name }
+            let value = String(pieces[1])
+            let decodedName = name.removingPercentEncoding ?? name
+            return "\(name)=\(maskedQueryValue(name: decodedName, value: value))"
+        }.joined(separator: "&")
+        return (encodedPath + "?" + maskedQuery)
             .replacingOccurrences(of: "%E2%80%A2", with: "•")
             .replacingOccurrences(of: "%e2%80%a2", with: "•")
     }
