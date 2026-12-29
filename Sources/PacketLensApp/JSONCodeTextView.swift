@@ -163,7 +163,7 @@ struct JSONCodeTextView: NSViewRepresentable {
         let structureChanged = coordinator.lastRevision != revision
         if structureChanged {
             coordinator.lastRevision = revision
-            let expectedText = lines.joined(separator: "\n")
+            let expectedText = visibleTargetText()
             let viewText = textView.string
             let viewMatchesTarget = viewText.utf16.count == expectedText.utf16.count
                 && viewText == expectedText
@@ -189,7 +189,8 @@ struct JSONCodeTextView: NSViewRepresentable {
                     textView: textView,
                     ruler: ruler,
                     coordinator: coordinator,
-                    viewMatchesTarget: viewMatchesTarget
+                    viewMatchesTarget: viewMatchesTarget,
+                    expectedVisibleText: expectedText
                 )
             }
         }
@@ -264,7 +265,8 @@ struct JSONCodeTextView: NSViewRepresentable {
         textView: JSONCodeAppKitTextView,
         ruler: JSONCodeGutterRulerView,
         coordinator: Coordinator,
-        viewMatchesTarget: Bool
+        viewMatchesTarget: Bool,
+        expectedVisibleText: String
     ) {
         let baseAttributes: [NSAttributedString.Key: Any] = [
             .font: JSONCodeLayout.codeFont,
@@ -323,11 +325,12 @@ struct JSONCodeTextView: NSViewRepresentable {
 
         let previousSelection = textView.selectedRange()
         let previousOrigin = scrollView.contentView.bounds.origin
-        // If the AppKit view already contains the exact target text (normal live typing),
-        // only refresh attributes; never rewrite characters or the input would duplicate.
-        // If they differ (Format JSON, file load, clear), replace characters from target.
+        // If the AppKit view already contains the exact visible projection (normal live
+        // typing, or a highlight-only refresh), only refresh attributes; never rewrite
+        // characters or the input would duplicate. If it differs (fold/unfold, Format
+        // JSON, file load, clear), replace characters from the visible target text.
         _ = textView.consumeNativeTextEdit()
-        let expectedText = lines.joined(separator: "\n")
+        let expectedText = expectedVisibleText
         let nativeEdit = viewMatchesTarget && textView.string == expectedText
         // If the AppKit view already has text from live typing that differs from our last
         // rendered projection, old line offsets are stale. Never do an incremental update
@@ -704,6 +707,18 @@ struct JSONCodeTextView: NSViewRepresentable {
         coordinator.renderedLines
             .map(\.signature.text)
             .joined(separator: "\n")
+    }
+
+    /// The exact text the AppKit view should display for the current visible rows
+    /// (collapsed rows use their single-line preview instead of the full subtree).
+    private func visibleTargetText() -> String {
+        visibleLineIDs.map { sourceID in
+            if collapsedIDs.contains(sourceID) {
+                return collapsedPreviewTexts[sourceID] ?? (sourceID < lines.count ? lines[sourceID] : "")
+            }
+            return sourceID < lines.count ? lines[sourceID] : ""
+        }
+        .joined(separator: "\n")
     }
 
     private func scroll(to sourceID: Int, scrollView: NSScrollView, textView: JSONCodeAppKitTextView) {

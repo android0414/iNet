@@ -143,6 +143,7 @@ struct ComposeBodyEditorView: View {
     @ObservedObject var state: ComposeRequestState
     var isEditable: Bool = true
     var focusToken: Int = 0
+    @State private var searchText = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -163,14 +164,28 @@ struct ComposeBodyEditorView: View {
             .background(Theme.panelHeaderBackground)
             Divider().opacity(0.35)
 
-            LineNumberedTextEditor(
-                text: Binding(
-                    get: { state.bodyText },
-                    set: { state.setBody($0) }
-                ),
-                isEditable: isEditable,
-                focusToken: focusToken
-            )
+            if state.isJSONBody {
+                JSONCodeEditorView(
+                    text: Binding(
+                        get: { state.bodyText },
+                        set: { state.setBody($0) }
+                    ),
+                    isEditable: isEditable,
+                    searchText: $searchText,
+                    defaultCollapsedLevel: 0,
+                    placeholder: "JSON 请求正文",
+                    focusToken: focusToken
+                )
+            } else {
+                LineNumberedTextEditor(
+                    text: Binding(
+                        get: { state.bodyText },
+                        set: { state.setBody($0) }
+                    ),
+                    isEditable: isEditable,
+                    focusToken: focusToken
+                )
+            }
             if let message = state.bodyValidationMessage {
                 HStack(spacing: 5) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -250,11 +265,20 @@ struct ComposeRequestPanelView: View {
     var onTemplate: ((ComposeTemplate) -> Void)?
     @State private var bodyFocusToken = 0
 
+    /// multipart/form-data 的 Form 页签没有意义（无法映射为键值表），直接隐藏，
+    /// 让用户只在 Body 里改请求参数。
+    private var visibleTabs: [ComposeRequestTab] {
+        ComposeRequestTab.allCases.filter { tab in
+            if tab == .form, state.isMultipartBody { return false }
+            return true
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             ComposeTabBar(
                 title: "Request",
-                tabs: ComposeRequestTab.allCases.map(\.rawValue),
+                tabs: visibleTabs.map(\.rawValue),
                 selection: tabStringBinding
             )
             Divider()
@@ -265,6 +289,16 @@ struct ComposeRequestPanelView: View {
         .background(Theme.panelBackground)
         .onChange(of: tab) { _, newTab in
             if newTab == .body { bodyFocusToken += 1 }
+        }
+        .onChange(of: state.isMultipartBody) { _, multipart in
+            if multipart, tab == .form {
+                tab = .body
+            }
+        }
+        .onAppear {
+            if state.isMultipartBody, tab == .form {
+                tab = .body
+            }
         }
     }
 
@@ -358,6 +392,8 @@ struct ComposeResponsePanelView: View {
     var isEditable: Bool = true
     var subtitle: String?
     @State private var bodyFocusToken = 0
+    @State private var bodySearchText = ""
+    @State private var editorController = JSONCodeEditorController()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -433,14 +469,29 @@ struct ComposeResponsePanelView: View {
                 .padding(.vertical, 6)
                 .background(Theme.panelHeaderBackground)
                 Divider().opacity(0.35)
-                LineNumberedTextEditor(
-                    text: Binding(
-                        get: { state.bodyText },
-                        set: { state.setBody($0) }
-                    ),
-                    isEditable: isEditable,
-                    focusToken: bodyFocusToken
-                )
+                if state.isJSONBody {
+                    JSONCodeEditorView(
+                        text: Binding(
+                            get: { state.bodyText },
+                            set: { state.setBody($0) }
+                        ),
+                        isEditable: isEditable,
+                        searchText: $bodySearchText,
+                        defaultCollapsedLevel: 0,
+                        placeholder: "JSON 响应正文",
+                        focusToken: bodyFocusToken,
+                        controller: editorController
+                    )
+                } else {
+                    LineNumberedTextEditor(
+                        text: Binding(
+                            get: { state.bodyText },
+                            set: { state.setBody($0) }
+                        ),
+                        isEditable: isEditable,
+                        focusToken: bodyFocusToken
+                    )
+                }
                 if let message = state.bodyValidationMessage {
                     HStack(spacing: 5) {
                         Image(systemName: "exclamationmark.triangle.fill")

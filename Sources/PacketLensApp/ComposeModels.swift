@@ -96,6 +96,13 @@ final class ComposeRequestState: ObservableObject {
     @Published private(set) var bodyStatus: ComposeBodyStatus = .empty
     @Published private(set) var bodyValidationMessage: String?
     private var bodyValidationTask: Task<Void, Never>?
+    /// The raw (pre-format) body bytes the breakpoint delivered. Used so that when the
+    /// user doesn't edit the body, Continue forwards the original bytes unchanged even
+    /// though the editor displays a pretty-printed version.
+    private let originalWireBody: Data
+    /// The exact text shown on load (possibly pretty-printed JSON). While `bodyText`
+    /// still equals this, the user has not edited the body.
+    private let initialDisplayBody: String
 
     private var isSyncing = false
     private let sessionMethods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
@@ -112,6 +119,8 @@ final class ComposeRequestState: ObservableObject {
         self.queryRows = Self.withTrailingBlank(queryPairs)
         let bodyString = Self.displayBody(headers: headers, body: body)
         self.bodyText = bodyString
+        self.originalWireBody = body
+        self.initialDisplayBody = bodyString
         let formPairs = Self.parseFormPairs(headers: headers, body: bodyString).map { ComposeKV(key: $0.key, value: $0.value) }
         self.formRows = Self.withTrailingBlank(formPairs)
         self.rawText = ComposeRequestCodec.rawRequestText(
@@ -163,8 +172,24 @@ final class ComposeRequestState: ObservableObject {
         return ComposeRequestCodec.looksLikeFormBody(bodyText)
     }
 
+    /// multipart/form-data 正文以分界线包着各分区，无法安全映射成键值表，编辑时应直接
+    /// 修改 Body 文本，因此不显示 Form 页签，避免用户误以为要改这里的键值。
+    var isMultipartBody: Bool {
+        guard let contentType else { return false }
+        return contentType.lowercased().contains("multipart/form-data")
+    }
+
+    /// True when the request body looks like JSON, so the Body tab can use the JSON code
+    /// editor (folding / search / formatting) instead of a plain text editor.
+    var isJSONBody: Bool {
+        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("{") || trimmed.hasPrefix("[")
+    }
+
     var canEditForm: Bool {
-        bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isFormBody
+        isMultipartBody
+            ? false
+            : (bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isFormBody)
     }
 
     var resolvedTarget: ResolvedRequestTarget? {
@@ -176,7 +201,12 @@ final class ComposeRequestState: ObservableObject {
     }
 
     var bodyData: Data {
-        Data(bodyText.utf8)
+        // If the body text is still exactly what we loaded (no user edits), forward the
+        // original wire bytes so pretty-printing JSON in the editor never rewrites traffic.
+        if bodyText == initialDisplayBody {
+            return originalWireBody
+        }
+        return Data(bodyText.utf8)
     }
 
     var requestEdit: BreakpointRequestEdit {
@@ -477,6 +507,11 @@ final class ComposeRequestState: ObservableObject {
             contentEncoding: headers.firstValue(named: "Content-Encoding")
         ).data
         if let text = String(data: decoded, encoding: .utf8) {
+            // Pretty-print JSON bodies so breakpoint editors can fold and inspect them.
+            // Formatting preserves key order and original string contents.
+            if let pretty = JSONCodeFormatter.prettyPrintedIfValid(text) {
+                return pretty
+            }
             return text
         }
         return String(decoding: decoded, as: UTF8.self)
@@ -505,6 +540,9 @@ final class ComposeResponseState: ObservableObject {
     private var isSyncing = false
     private var bodyValidationTask: Task<Void, Never>?
 
+    private let originalWireBody: Data
+    private let initialDisplayBody: String
+
     init(statusCode: Int, reason: String, headers: [HTTPHeader], body: Data) {
         let resolvedReason = reason.isEmpty ? ComposeRequestCodec.defaultReason(for: statusCode) : reason
         let displayBody = Self.displayBody(headers: headers, body: body)
@@ -512,6 +550,8 @@ final class ComposeResponseState: ObservableObject {
         self.reason = resolvedReason
         self.headerRows = ComposeResponseState.withTrailingBlank(headers.map { ComposeKV(key: $0.name, value: $0.value) })
         self.bodyText = displayBody
+        self.originalWireBody = body
+        self.initialDisplayBody = displayBody
         self.rawText = ComposeRequestCodec.rawResponseText(
             statusCode: statusCode,
             reason: resolvedReason,
@@ -529,12 +569,19 @@ final class ComposeResponseState: ObservableObject {
         }
     }
 
+    /// True when the response body looks like a JSON document (so the JSON code editor
+    /// with folding, search and formatting can be shown instead of a plain text editor).
+    var isJSONBody: Bool {
+        let trimmed = bodyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.hasPrefix("{") || trimmed.hasPrefix("[")
+    }
+
     var responseEdit: BreakpointResponseEdit {
         BreakpointResponseEdit(
             statusCode: statusCode,
             reason: reason,
             headers: currentHeaders,
-            body: Data(bodyText.utf8)
+            body: bodyText == initialDisplayBody ? originalWireBody : Data(bodyText.utf8)
         )
     }
 
@@ -647,7 +694,12 @@ final class ComposeResponseState: ObservableObject {
             HTTPBody(data: body, byteCount: body.count),
             contentEncoding: headers.firstValue(named: "Content-Encoding")
         ).data
-        if let text = String(data: decoded, encoding: .utf8) { return text }
+        if let text = String(data: decoded, encoding: .utf8) {
+            if let pretty = JSONCodeFormatter.prettyPrintedIfValid(text) {
+                return pretty
+            }
+            return text
+        }
         return String(decoding: decoded, as: UTF8.self)
     }
 }

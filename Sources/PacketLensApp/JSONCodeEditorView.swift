@@ -497,7 +497,12 @@ struct JSONCodeEditorView: View {
                 self.lineTexts = newTexts
                 self.pendingEditText = nil
                 self.foldEnds = newFoldEnds
-                self.collapsedStarts = Set(defaultFolds)
+                if collapseLevel > 0 {
+                    self.collapsedStarts = Set(defaultFolds)
+                } else {
+                    // Keep the user's manual folds across incremental edits.
+                    self.collapsedStarts = self.collapsedStarts.filter { newFoldEnds[$0] != nil }
+                }
                 self.linePaths = computedPaths
                 self.refreshVisibleLines()
                 self.documentRevision &+= 1
