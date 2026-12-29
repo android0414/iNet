@@ -519,6 +519,20 @@ struct JSONCodeTextView: NSViewRepresentable {
         }
         let end = newCount - suffix
         guard end > prefix else { return }
+        // If the text storage lost its syntax colors (for example after a whole-string
+        // replacement), only rewriting `prefix..<end` would leave earlier lines gray.
+        // Detect that and rewrite every line's attributes instead.
+        let prefixLostColors = prefix > 0 && storageHasLostSyntaxColors(storage: storage, oldLines: oldLines)
+        if prefixLostColors {
+            rewriteAllAttributes(
+                storage: storage,
+                lines: newLines,
+                descriptors: descriptors,
+                lineOffsets: lineOffsets,
+                highlightCache: &highlightCache
+            )
+            return
+        }
         let storageLength = storage.length
         storage.beginEditing()
         for index in prefix..<end {
@@ -532,6 +546,55 @@ struct JSONCodeTextView: NSViewRepresentable {
             )
             let base = lineOffsets[index]
             guard base < storageLength else { break }
+            attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, runRange, _ in
+                let location = base + runRange.location
+                guard location < storageLength else { return }
+                let length = min(runRange.length, storageLength - location)
+                if length > 0 {
+                    storage.setAttributes(attributes, range: NSRange(location: location, length: length))
+                }
+            }
+        }
+        storage.endEditing()
+    }
+
+    /// True when the rendered portion of the storage no longer carries syntax colors
+    /// (every glyph fell back to the plain text color).
+    private func storageHasLostSyntaxColors(
+        storage: NSTextStorage,
+        oldLines: [JSONCodeRenderedLineIdentity]
+    ) -> Bool {
+        let plain = JSONSyntaxPalette.text
+        let end = min(storage.length, oldLines.reduce(0) { $0 + ($1.signature.text as NSString).length + 1 })
+        guard end > 0 else { return false }
+        var sawColored = false
+        storage.enumerateAttribute(.foregroundColor, in: NSRange(location: 0, length: end)) { value, range, stop in
+            guard let color = value as? NSColor else { return }
+            sawColored = color != plain
+            if sawColored { stop.pointee = true }
+        }
+        return !sawColored
+    }
+
+    private func rewriteAllAttributes(
+        storage: NSTextStorage,
+        lines: [JSONCodeRenderedLineIdentity],
+        descriptors: [RenderedLine],
+        lineOffsets: [Int],
+        highlightCache: inout [Int: (signature: JSONCodeHighlightSignature, attributed: NSAttributedString)]
+    ) {
+        let storageLength = storage.length
+        storage.beginEditing()
+        for (index, descriptor) in descriptors.enumerated() {
+            let attributed = highlighted(
+                cacheKey: descriptor.cacheKey,
+                text: descriptor.signature.text,
+                matches: descriptor.signature.matches,
+                currentMatch: descriptor.signature.currentMatch,
+                cache: &highlightCache
+            )
+            guard index < lineOffsets.count, lineOffsets[index] < storageLength else { break }
+            let base = lineOffsets[index]
             attributed.enumerateAttributes(in: NSRange(location: 0, length: attributed.length)) { attributes, runRange, _ in
                 let location = base + runRange.location
                 guard location < storageLength else { return }
@@ -809,6 +872,13 @@ final class JSONCodeAppKitTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if isEditable, !hasMarkedText(), !isApplyingAutoPair {
             if let plain = string as? String {
+                // Only normalize + auto-pair single-typed characters. Multi-character
+                // insertions (paste / drop / programmatic replace) must stay verbatim so
+                // Chinese quotes and punctuation inside JSON string values are preserved.
+                guard plain.count == 1 else {
+                    super.insertText(plain, replacementRange: replacementRange)
+                    return
+                }
                 let normalized = FullWidthPunctuationNormalizer.normalize(plain)
                 let targetRange = replacementRange.location == NSNotFound
                     ? selectedRange()
@@ -825,6 +895,10 @@ final class JSONCodeAppKitTextView: NSTextView {
                 return
             }
             if let attributed = string as? NSAttributedString {
+                guard attributed.string.count == 1 else {
+                    super.insertText(attributed, replacementRange: replacementRange)
+                    return
+                }
                 let normalized = FullWidthPunctuationNormalizer.normalize(attributed.string)
                 if normalized != attributed.string {
                     super.insertText(normalized, replacementRange: replacementRange)
@@ -850,17 +924,6 @@ final class JSONCodeAppKitTextView: NSTextView {
         guard isEditableMode else { return }
         // 输入法组合输入（marked text）期间先不同步，等上屏后再随正常输入同步。
         guard !hasMarkedText() else { return }
-        // Normalize full-width punctuation that arrived through IME commit paths that
-        // bypass insertText(_:replacementRange:).
-        if FullWidthPunctuationNormalizer.containsFullWidthPunctuation(string) {
-            let normalized = FullWidthPunctuationNormalizer.normalize(string)
-            if normalized != string {
-                let selection = selectedRange()
-                string = normalized
-                let length = (string as NSString).length
-                setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
-            }
-        }
         nativeEditPending = true
         onTextChange?(string)
     }

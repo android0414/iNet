@@ -64,10 +64,7 @@ enum HTTPDisplayFormatter {
         let type = contentType?.lowercased() ?? ""
 
         if (type.contains("json") || trimmed.hasPrefix("{") || trimmed.hasPrefix("[")),
-           let data = trimmed.data(using: .utf8),
-           let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-           let prettyData = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
-           let pretty = String(data: prettyData, encoding: .utf8) {
+           let pretty = JSONCodeFormatter.prettyPrintedIfValid(trimmed) {
             return pretty
         }
 

@@ -531,7 +531,7 @@ struct MapLocalEditorView: View {
                 }
                 .controlSize(.small)
                 .disabled(responseText.isEmpty)
-                .help("按标准缩进和 Key 排序重新格式化 JSON（⌘⇧F）")
+                .help("按标准缩进重新格式化 JSON，保留字段原始顺序（⌘⇧F）")
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button {
                     pasteFromPasteboard()

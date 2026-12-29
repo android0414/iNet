@@ -188,6 +188,10 @@ final class PunctuationNormalizingTextView: NSTextView {
     override func insertText(_ string: Any, replacementRange: NSRange) {
         if !hasMarkedText(), !isApplyingAutoPair {
             if let plain = string as? String {
+                guard plain.count == 1 else {
+                    super.insertText(plain, replacementRange: replacementRange)
+                    return
+                }
                 let normalized = FullWidthPunctuationNormalizer.normalize(plain)
                 let targetRange = replacementRange.location == NSNotFound
                     ? selectedRange()
@@ -204,6 +208,10 @@ final class PunctuationNormalizingTextView: NSTextView {
                 return
             }
             if let attributed = string as? NSAttributedString {
+                guard attributed.string.count == 1 else {
+                    super.insertText(attributed, replacementRange: replacementRange)
+                    return
+                }
                 let normalized = FullWidthPunctuationNormalizer.normalize(attributed.string)
                 if normalized != attributed.string {
                     super.insertText(normalized, replacementRange: replacementRange)
@@ -216,13 +224,6 @@ final class PunctuationNormalizingTextView: NSTextView {
 
     override func didChangeText() {
         super.didChangeText()
-        guard !hasMarkedText(), FullWidthPunctuationNormalizer.containsFullWidthPunctuation(string) else { return }
-        let normalized = FullWidthPunctuationNormalizer.normalize(string)
-        guard normalized != string else { return }
-        let selection = selectedRange()
-        string = normalized
-        let length = (string as NSString).length
-        setSelectedRange(NSRange(location: min(selection.location, length), length: 0))
     }
 }
 

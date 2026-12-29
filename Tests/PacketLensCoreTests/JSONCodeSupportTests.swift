@@ -81,7 +81,7 @@ struct JSONCodeSupportTests {
         #expect(JSONCodeSearch.nextIndex(current: 0, count: 0, offset: 1) == nil)
     }
 
-    @Test func formatterSortsKeysAndPreservesURISlashes() throws {
+    @Test func formatterPreservesKeyOrderAndURISlashes() throws {
         let compact = #"{"b":[1,2],"url":"https://api.example.com/v1/items","a":{"z":true}}"#
         let formatted = try #require(JSONCodeFormatter.prettyPrintedIfValid(compact))
 
@@ -91,8 +91,9 @@ struct JSONCodeSupportTests {
         let aIndex = try #require(formatted.range(of: "\"a\""))
         let bIndex = try #require(formatted.range(of: "\"b\""))
         let urlIndex = try #require(formatted.range(of: "\"url\""))
-        #expect(aIndex.lowerBound < bIndex.lowerBound)
+        // 保持作者书写顺序：b → url → a
         #expect(bIndex.lowerBound < urlIndex.lowerBound)
+        #expect(urlIndex.lowerBound < aIndex.lowerBound)
 
         #expect(JSONCodeFormatter.prettyPrintedIfValid("not json") == nil)
         #expect(JSONCodeFormatter.prettyPrintedIfValid("{\"broken\":}") == nil)
@@ -318,8 +319,17 @@ struct JSONValidationTests {
         let result = JSONCodeFormatter.validate(#"{"b":2,"a":1}"#)
         let formatted = try result.get()
         #expect(formatted.contains("\n"))
-        #expect(formatted.range(of: "\"a\"")!.lowerBound < formatted.range(of: "\"b\"")!.lowerBound)
+        // 保持原有字段顺序，不按字母重排
+        #expect(formatted.range(of: "\"b\"")!.lowerBound < formatted.range(of: "\"a\"")!.lowerBound)
         #expect(JSONCodeFormatter.prettyPrintedIfValid(#"{"a":1}"#) != nil)
+    }
+
+    @Test func formatterPreservesUnicodeStringsAndEmptyContainers() throws {
+        let source = #"{"title":"中文，引号“x”","empty":{},"list":[]}"#
+        let formatted = try #require(JSONCodeFormatter.prettyPrintedIfValid(source))
+        #expect(formatted.contains("中文，引号“x”"))
+        #expect(formatted.contains("\"empty\" : {}"))
+        #expect(formatted.contains("\"list\" : []"))
     }
 
     @Test func reportsJSONValidationErrorsWithLocation() {

@@ -323,16 +323,200 @@ public enum JSONCodeFormatter {
             guard JSONSerialization.isValidJSONObject(object) else {
                 return .failure(ValidationError(message: "JSON 顶层必须是对象或数组"))
             }
-            let pretty = try JSONSerialization.data(
-                withJSONObject: object,
-                options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            )
-            guard let result = String(data: pretty, encoding: .utf8) else {
-                return .failure(ValidationError(message: "格式化结果不是合法 UTF-8"))
+            // Keep the author's original key order and string contents. JSONSerialization
+            // dictionaries do not preserve order (and `.sortedKeys` reorders keys), so the
+            // pretty-printed output is produced by a small order-preserving printer.
+            guard let result = Self.prettyPrintedPreservingOrder(trimmed) else {
+                return .failure(ValidationError(message: "格式化结果生成失败"))
             }
             return .success(result)
         } catch {
             return .failure(Self.validationError(from: error, source: trimmed))
+        }
+    }
+
+    /// Pretty-prints a JSON document while preserving object key order and the raw
+    /// spelling of strings/numbers exactly as written in the source text.
+    public static func prettyPrintedPreservingOrder(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        var parser = OrderedJSONParser(trimmed)
+        guard let value = parser.parse() else { return nil }
+        var output = ""
+        Self.render(value, indent: 0, into: &output)
+        return output
+    }
+
+    private struct OrderedJSONValue {
+        indirect enum Kind {
+            case object([(key: String, value: OrderedJSONValue)])
+            case array([OrderedJSONValue])
+            case scalar(String)
+        }
+        let kind: Kind
+    }
+
+    private struct OrderedJSONParser {
+        private let characters: [Character]
+        private var index = 0
+
+        init(_ text: String) {
+            self.characters = Array(text)
+        }
+
+        mutating func parse() -> OrderedJSONValue? {
+            skipWhitespace()
+            guard let value = parseValue() else { return nil }
+            skipWhitespace()
+            guard index == characters.count else { return nil }
+            return value
+        }
+
+        private var current: Character? {
+            index < characters.count ? characters[index] : nil
+        }
+
+        private mutating func skipWhitespace() {
+            while index < characters.count, characters[index].isWhitespace {
+                index += 1
+            }
+        }
+
+        private mutating func parseValue() -> OrderedJSONValue? {
+            skipWhitespace()
+            guard let ch = current else { return nil }
+            switch ch {
+            case "{": return parseObject()
+            case "[": return parseArray()
+            case "\"":
+                guard let raw = parseString() else { return nil }
+                return OrderedJSONValue(kind: .scalar(raw))
+            default:
+                return parseScalar()
+            }
+        }
+
+        private mutating func parseObject() -> OrderedJSONValue? {
+            guard current == "{" else { return nil }
+            index += 1
+            var pairs: [(key: String, value: OrderedJSONValue)] = []
+            skipWhitespace()
+            if current == "}" {
+                index += 1
+                return OrderedJSONValue(kind: .object(pairs))
+            }
+            while true {
+                skipWhitespace()
+                guard let key = parseString() else { return nil }
+                skipWhitespace()
+                guard current == ":" else { return nil }
+                index += 1
+                guard let value = parseValue() else { return nil }
+                pairs.append((key, value))
+                skipWhitespace()
+                if current == "," {
+                    index += 1
+                    continue
+                }
+                if current == "}" {
+                    index += 1
+                    break
+                }
+                return nil
+            }
+            return OrderedJSONValue(kind: .object(pairs))
+        }
+
+        private mutating func parseArray() -> OrderedJSONValue? {
+            guard current == "[" else { return nil }
+            index += 1
+            var items: [OrderedJSONValue] = []
+            skipWhitespace()
+            if current == "]" {
+                index += 1
+                return OrderedJSONValue(kind: .array(items))
+            }
+            while true {
+                guard let value = parseValue() else { return nil }
+                items.append(value)
+                skipWhitespace()
+                if current == "," {
+                    index += 1
+                    continue
+                }
+                if current == "]" {
+                    index += 1
+                    break
+                }
+                return nil
+            }
+            return OrderedJSONValue(kind: .array(items))
+        }
+
+        private mutating func parseString() -> String? {
+            guard current == "\"" else { return nil }
+            var result = "\""
+            index += 1
+            var escaped = false
+            while let ch = current {
+                result.append(ch)
+                index += 1
+                if escaped {
+                    escaped = false
+                    continue
+                }
+                if ch == "\\" {
+                    escaped = true
+                    continue
+                }
+                if ch == "\"" { return result }
+            }
+            return nil
+        }
+
+        private mutating func parseScalar() -> OrderedJSONValue? {
+            let start = index
+            while let ch = current, !ch.isWhitespace, ch != ",", ch != "}", ch != "]" {
+                index += 1
+            }
+            guard index > start else { return nil }
+            return OrderedJSONValue(kind: .scalar(String(characters[start..<index])))
+        }
+    }
+
+    private static func render(_ value: OrderedJSONValue, indent: Int, into output: inout String) {
+        let pad = String(repeating: "  ", count: indent)
+        switch value.kind {
+        case .scalar(let raw):
+            output += raw
+        case .array(let items):
+            guard !items.isEmpty else {
+                output += "[]"
+                return
+            }
+            output += "[\n"
+            let childPad = pad + "  "
+            for (offset, item) in items.enumerated() {
+                output += childPad
+                render(item, indent: indent + 1, into: &output)
+                if offset < items.count - 1 { output += "," }
+                output += "\n"
+            }
+            output += pad + "]"
+        case .object(let pairs):
+            guard !pairs.isEmpty else {
+                output += "{}"
+                return
+            }
+            output += "{\n"
+            let childPad = pad + "  "
+            for (offset, pair) in pairs.enumerated() {
+                output += childPad + pair.key + " : "
+                render(pair.value, indent: indent + 1, into: &output)
+                if offset < pairs.count - 1 { output += "," }
+                output += "\n"
+            }
+            output += pad + "}"
         }
     }
 

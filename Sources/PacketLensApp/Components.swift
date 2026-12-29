@@ -630,10 +630,7 @@ struct BodyViewer: View {
             let looksLikeJSON = trimmed.hasPrefix("{") || trimmed.hasPrefix("[")
             let isJSONType = contentType?.lowercased().contains("json") ?? false
             if looksLikeJSON || isJSONType,
-               let data = text.data(using: .utf8),
-               let object = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]),
-               let prettyData = try? JSONSerialization.data(withJSONObject: object, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]),
-               let pretty = String(data: prettyData, encoding: .utf8) {
+               let pretty = JSONCodeFormatter.prettyPrintedIfValid(text) {
                 return pretty
             }
             return text
