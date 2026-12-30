@@ -1011,6 +1011,20 @@ private struct InspectorBodyContentView: View {
                         .strokeBorder(Theme.hairline, lineWidth: 0.5)
                 )
             } else {
+                if rawBody.isTruncated {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Theme.orange)
+                        Text("正文超过「正文预览上限」，只捕获到前部分内容；JSON 因此不完整、无法按 JSON 展示。可在设置里调大上限。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .background(Theme.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
                 InspectorFilterField(
                     text: $filterText,
                     placeholder: "筛选正文字段或值",

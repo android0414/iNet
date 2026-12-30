@@ -1858,12 +1858,16 @@ final class ProxySession: @unchecked Sendable {
                 try clientStream.write(applied.body)
             }
 
+            // 本地响应（Mock / Map Local）的正文本来就已经完整在内存里，抓包记录不再按
+            // captureBodyLimit 截断：截断会把 JSON 从中间切掉，界面解析失败就会报格式错误。
+            // 这里只用一个较大的安全上限，避免极端大的本地响应撑爆内存。
+            let localCaptureLimit = max(configuration.captureBodyLimit, configuration.maxRequestBodyBytes)
             let capturedBody = isHeadRequest
                 ? HTTPBody(data: Data(), byteCount: 0)
                 : HTTPBody.captured(
                     from: applied.body,
                     byteCount: applied.body.count,
-                    limit: configuration.captureBodyLimit
+                    limit: localCaptureLimit
                 )
             let responseSnapshot = HTTPResponseSnapshot(
                 protocolVersion: "HTTP/1.1",
@@ -2034,12 +2038,16 @@ final class ProxySession: @unchecked Sendable {
                 try clientStream.write(applied.body)
             }
 
+            // 本地响应（Mock / Map Local）的正文本来就已经完整在内存里，抓包记录不再按
+            // captureBodyLimit 截断：截断会把 JSON 从中间切掉，界面解析失败就会报格式错误。
+            // 这里只用一个较大的安全上限，避免极端大的本地响应撑爆内存。
+            let localCaptureLimit = max(configuration.captureBodyLimit, configuration.maxRequestBodyBytes)
             let capturedBody = isHeadRequest
                 ? HTTPBody(data: Data(), byteCount: 0)
                 : HTTPBody.captured(
                     from: applied.body,
                     byteCount: applied.body.count,
-                    limit: configuration.captureBodyLimit
+                    limit: localCaptureLimit
                 )
             let responseSnapshot = HTTPResponseSnapshot(
                 protocolVersion: "HTTP/1.1",

@@ -334,7 +334,11 @@ struct InspectorTreeView: View {
                         HStack(spacing: 7) {
                             Image(systemName: "info.circle")
                                 .foregroundStyle(Theme.orange)
-                            Text("TreeView 目前支持 JSON 和 Form 正文。当前内容可在 Body 页签查看格式化文本。")
+                            Text(
+                                rawBody.isTruncated
+                                    ? "正文预览已按「正文预览上限」截断，JSON 不完整无法解析 TreeView。可在设置里调大预览上限，或到 Body 页签查看已捕获部分。"
+                                    : "TreeView 目前支持 JSON 和 Form 正文。当前内容可在 Body 页签查看格式化文本。"
+                            )
                                 .font(.system(size: 11.5))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)

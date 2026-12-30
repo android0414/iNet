@@ -610,6 +610,63 @@ struct BreakpointTests {
         #expect(flow.note?.contains("客户端已断开") == true)
     }
 
+    @Test func largeMockResponseIsCapturedIntactForJSONDisplay() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensLargeMockTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        // A JSON response larger than the 64 KB capture limit used by the test config.
+        // Capturing only the first N bytes would produce unparseable JSON in the UI.
+        let item = String(repeating: "x", count: 40_000)
+        let bigBody = "{\"items\":[\"\(item)\",\"\(item)\"]}"
+        #expect(bigBody.utf8.count > 64 * 1024)
+
+        let mockStore = MockRuleStore(fileURL: root.appendingPathComponent("mocks.json"))
+        let mockCase = MockResponseCase(
+            name: "large",
+            contentType: "application/json; charset=utf-8",
+            body: bigBody
+        )
+        let endpoint = MockEndpoint(
+            name: "large-mock",
+            matchPattern: "127.0.0.1",
+            includeSubpaths: true,
+            defaultCaseID: mockCase.id,
+            cases: [mockCase]
+        )
+        try mockStore.update(MockConfiguration(isEnabled: true, endpoints: [endpoint]))
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            mockStore: mockStore,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+        defer { Darwin.close(clientFD) }
+
+        let request = "GET http://127.0.0.1:45998/large HTTP/1.1\r\nHost: 127.0.0.1:45998\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request.utf8))
+
+        let responseText = String(decoding: try readUntilEOF(fd: clientFD), as: UTF8.self)
+        #expect(responseText.contains("HTTP/1.1 200 OK"))
+
+        let flow = try await firstTerminalFlow(from: flowStream)
+        let captured = try #require(flow.response?.body.utf8Text)
+        #expect(flow.mappingKind == .mock)
+        #expect(captured == bigBody)
+        #expect(flow.response?.body.isTruncated == false)
+        #expect((try? JSONSerialization.jsonObject(with: Data(captured.utf8))) != nil)
+    }
+
     @Test func proxyResponseBreakpointAlsoAppliesToMapLocalResponses() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PacketLensBreakpointMapLocalTests-\(UUID().uuidString)", isDirectory: true)
