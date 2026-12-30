@@ -418,6 +418,77 @@ struct BreakpointTests {
         #expect(!capturedHead.target.contains("%257B"))
     }
 
+    @Test func breakpointResumeAfterUpstreamKeepAliveTimeoutReconnects() async throws {
+        // Reproduces Broken pipe (32): a pooled upstream keep-alive connection can be
+        // closed by the server while a request is paused at a breakpoint. Resuming must
+        // not write to that dead socket; the proxy should open a fresh upstream.
+        let origin = try startKeepAliveThenCloseOriginServer()
+        defer { Darwin.close(origin.listenFD) }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensBreakpointKeepAliveTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BreakpointRuleStore(fileURL: directory.appendingPathComponent("breakpoints.json"))
+        try store.update(
+            BreakpointConfiguration(
+                isEnabled: true,
+                rules: [
+                    BreakpointRule(
+                        name: "keepalive",
+                        matchPattern: "127.0.0.1:\(origin.port)/second",
+                        breakOnRequest: true,
+                        breakOnResponse: false
+                    )
+                ]
+            )
+        )
+        let controller = BreakpointController(store: store)
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            breakpointController: controller,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+        defer { Darwin.close(clientFD) }
+
+        let request1 = "GET http://127.0.0.1:\(origin.port)/first HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: keep-alive\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request1.utf8))
+        let firstResponse = try readResponse(fd: clientFD)
+        #expect(String(decoding: firstResponse.head, as: UTF8.self).contains("200 OK"))
+
+        // Second request reuses the same client connection and hits the breakpoint.
+        let request2 = "GET http://127.0.0.1:\(origin.port)/second HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request2.utf8))
+
+        let pending = await waitForPending(controller, count: 1)
+        let item = try #require(pending.first)
+
+        // Give the origin time to close its idle keep-alive connection while we are paused.
+        try? await Task.sleep(nanoseconds: 400_000_000)
+
+        #expect(controller.resolve(id: item.id, action: .proceed))
+
+        let secondResponse = try readResponse(fd: clientFD)
+        let headText = String(decoding: secondResponse.head, as: UTF8.self)
+        #expect(headText.contains("200 OK"))
+        #expect(!headText.contains("502"))
+        #expect(String(decoding: secondResponse.body, as: UTF8.self).contains("OK"))
+
+        let flows = try await collectTerminalFlows(from: flowStream, count: 2)
+        #expect(flows.last?.statusCode == 200)
+        #expect(flows.last?.errorMessage == nil)
+    }
+
     @Test func proxyResponseBreakpointAlsoAppliesToMapLocalResponses() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PacketLensBreakpointMapLocalTests-\(UUID().uuidString)", isDirectory: true)
@@ -768,6 +839,86 @@ struct BreakpointTests {
         #expect(pending2.count == 1)
         controller.cancelAll()
         _ = try readUntilEOF(fd: clientFD2)
+    }
+
+    private func readResponse(fd: Int32) throws -> (head: Data, body: Data) {
+        let (head, initial) = try SocketSupport.readHTTPHead(
+            fd: fd,
+            initial: Data(),
+            maxBytes: 64 * 1024
+        )
+        let parsed = try HTTPMessageParser.parseResponseHead(head)
+        let length = HTTPMessageParser.contentLength(of: parsed.headers) ?? 0
+        var body = initial
+        while body.count < length {
+            guard let chunk = try SocketSupport.receiveChunk(fd: fd) else { break }
+            body.append(chunk)
+        }
+        return (head, Data(body.prefix(length)))
+    }
+
+    private func collectTerminalFlows(from stream: AsyncStream<CaptureFlow>, count: Int) async throws -> [CaptureFlow] {
+        var results: [CaptureFlow] = []
+        var iterator = stream.makeAsyncIterator()
+        while results.count < count, let flow = await iterator.next() {
+            if flow.state.isTerminal {
+                results.append(flow)
+            }
+        }
+        return results
+    }
+
+    /// Origin that keeps the first connection alive, then closes it (simulating an idle
+    /// timeout) and serves the next connection independently.
+    private func startKeepAliveThenCloseOriginServer() throws -> (listenFD: Int32, port: UInt16) {
+        let listener = try SocketSupport.makeListenSocket(host: "127.0.0.1", port: 0)
+        SocketSupport.setNonBlocking(fd: listener.fd, enabled: false)
+        let listenFD = listener.fd
+
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { Darwin.close(listenFD) }
+            // First connection: answer once, then close after a short idle period.
+            do {
+                let first = Darwin.accept(listenFD, nil, nil)
+                guard first >= 0 else { return }
+                SocketSupport.configureTimeouts(fd: first, receive: 3, send: 3)
+                let (headData, _) = try SocketSupport.readHTTPHead(fd: first, initial: Data(), maxBytes: 64 * 1024)
+                let head = try HTTPMessageParser.parseRequestHead(headData)
+                if let length = HTTPMessageParser.contentLength(of: head.headers), length > 0 {
+                    _ = try SocketSupport.readExact(fd: first, initial: Data(), count: length, maxBytes: 1_048_576)
+                }
+                let body = Data("OK".utf8)
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: keep-alive\r\n\r\n"
+                try SocketSupport.sendAll(fd: first, data: Data(response.utf8) + body)
+                // Wait long enough for the proxy to receive the response and keep the
+                // connection pooled, then close it like an idle timeout would.
+                usleep(150_000)
+                Darwin.close(first)
+            } catch {
+                return
+            }
+
+            // Second connection: the proxy must reconnect here after detecting the closed
+            // pooled connection.
+            do {
+                let second = Darwin.accept(listenFD, nil, nil)
+                guard second >= 0 else { return }
+                SocketSupport.configureTimeouts(fd: second, receive: 3, send: 3)
+                defer { Darwin.close(second) }
+                let (headData, _) = try SocketSupport.readHTTPHead(fd: second, initial: Data(), maxBytes: 64 * 1024)
+                let head = try HTTPMessageParser.parseRequestHead(headData)
+                if let length = HTTPMessageParser.contentLength(of: head.headers), length > 0 {
+                    _ = try SocketSupport.readExact(fd: second, initial: Data(), count: length, maxBytes: 1_048_576)
+                }
+                let body = Data("OK".utf8)
+                let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n"
+                try SocketSupport.sendAll(fd: second, data: Data(response.utf8) + body)
+            } catch {
+                // Assertions in the test report the actual proxy failure.
+            }
+        }
+
+        return (listenFD, listener.port)
     }
 
     // MARK: - Helpers

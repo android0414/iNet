@@ -947,7 +947,12 @@ final class ProxySession: @unchecked Sendable {
 
         var upstream: UpstreamSession
         var reusedUpstream = false
-        if let existingUpstream, !existingUpstream.isClosed, existingUpstream.matches(routedTarget) {
+        // 复用的 keep-alive 连接可能已被服务端因空闲超时关闭（尤其在请求断点暂停期间）。
+        // 复用前先做一次非消耗式的存活探测，已失效就重新建连，避免写入得到 Broken pipe。
+        let existingUpstreamUsable = existingUpstream.map {
+            !$0.isClosed && $0.matches(routedTarget) && $0.stream.isUsableForReuse()
+        } ?? false
+        if let existingUpstream, existingUpstreamUsable {
             upstream = existingUpstream
             reusedUpstream = true
         } else {
@@ -1002,15 +1007,40 @@ final class ProxySession: @unchecked Sendable {
 
         var responseStarted = false
         do {
-            // Retry only when the user configured a non-zero retry count. Default 0 keeps
-            // failures transparent and never re-sends a request behind the user's back.
+            // Configured retries only apply on top of the one-time stale-connection
+            // recovery below; default 0 keeps business-level retries off.
             let retries = max(0, configuration.upstreamRetryCount)
             var attempt = 0
+            var recoveredStaleConnection = false
+            var forwardedInterimResponse = false
+            var responseHeadData = Data()
+            var parsedResponse = ParsedHTTPResponseHead(
+                version: "HTTP/1.1",
+                statusCode: 502,
+                reason: "Bad Gateway",
+                headers: []
+            )
+            var responseHeadWireBytes = 0
+
+            // 发送请求并读取响应头。如果复用的 keep-alive 连接已被对端关闭，可能表现为写入
+            // 失败（EPIPE），也可能写入成功但读响应头时直接 EOF / reset；两种情况都说明请求
+            // 没有真正送达，重连新连接再发一次属于连接级恢复（RFC 7230 §6.3.1），不是业务重试。
             while true {
                 do {
                     try upstreamOutput.write(upstreamRequestData)
-                    break
                 } catch {
+                    let canRecover = reusedUpstream && !recoveredStaleConnection
+                        && Self.isConnectionResetFailure(error)
+                    if canRecover {
+                        recoveredStaleConnection = true
+                        discardUpstream(upstream)
+                        upstream = try makeUpstream(routedTarget)
+                        reusedUpstream = false
+                        upstreamOutput = throttle.map {
+                            ThrottledByteStream(underlying: upstream.stream, controller: $0.upload)
+                        } ?? upstream.stream
+                        continue
+                    }
                     guard reusedUpstream, attempt < retries else { throw error }
                     attempt += 1
                     discardUpstream(upstream)
@@ -1019,26 +1049,42 @@ final class ProxySession: @unchecked Sendable {
                     upstreamOutput = throttle.map {
                         ThrottledByteStream(underlying: upstream.stream, controller: $0.upload)
                     } ?? upstream.stream
-                }
-            }
-
-            var responseHeadData: Data
-            var parsedResponse: ParsedHTTPResponseHead
-            var responseHeadWireBytes: Int
-
-            while true {
-                guard let headData = try upstream.reader.readHTTPHead() else {
-                    throw SocketFailure.connectionClosed("上游未返回响应")
-                }
-                let parsed = try HTTPMessageParser.parseResponseHead(headData)
-                if (100..<200).contains(parsed.statusCode), parsed.statusCode != 101 {
-                    try clientOutput.write(headData + HTTPMessageParser.crlfcrlf)
                     continue
                 }
-                responseHeadData = headData
-                parsedResponse = parsed
-                responseHeadWireBytes = headData.count + 4
-                break
+
+                do {
+                    while true {
+                        guard let headData = try upstream.reader.readHTTPHead() else {
+                            throw SocketFailure.connectionClosed("上游未返回响应")
+                        }
+                        let parsed = try HTTPMessageParser.parseResponseHead(headData)
+                        if (100..<200).contains(parsed.statusCode), parsed.statusCode != 101 {
+                            try clientOutput.write(headData + HTTPMessageParser.crlfcrlf)
+                            forwardedInterimResponse = true
+                            continue
+                        }
+                        responseHeadData = headData
+                        parsedResponse = parsed
+                        responseHeadWireBytes = headData.count + 4
+                        break
+                    }
+                    break
+                } catch {
+                    // 只有“尚未收到任何响应字节”才能确认请求没有被处理，才允许重连重发；
+                    // 已经读到部分响应再断开时直接报错，避免重复执行已送达的请求。
+                    let canRecover = reusedUpstream && !recoveredStaleConnection
+                        && !forwardedInterimResponse
+                        && Self.isStaleResponseFailure(error)
+                        && !upstream.reader.hasBufferedData()
+                    guard canRecover else { throw error }
+                    recoveredStaleConnection = true
+                    discardUpstream(upstream)
+                    upstream = try makeUpstream(routedTarget)
+                    reusedUpstream = false
+                    upstreamOutput = throttle.map {
+                        ThrottledByteStream(underlying: upstream.stream, controller: $0.upload)
+                    } ?? upstream.stream
+                }
             }
 
             let isWebSocketUpgrade = parsedResponse.statusCode == 101 && effectiveHead.headers
@@ -2168,6 +2214,39 @@ final class ProxySession: @unchecked Sendable {
             let annotated = await annotator.process(flow: flow)
             onFlow(annotated)
         }
+    }
+
+    /// True when reading the response head failed because a reused connection was closed
+    /// by the peer (EOF before any response bytes, connection reset or timeout).
+    private static func isStaleResponseFailure(_ error: Error) -> Bool {
+        if let failure = error as? SocketFailure {
+            switch failure {
+            case .connectionClosed:
+                return true
+            case .posix(_, let code):
+                return code == ECONNRESET || code == EPIPE || code == ENOTCONN || code == ECONNABORTED
+            case .timeout:
+                return false
+            default:
+                return false
+            }
+        }
+        return false
+    }
+
+    /// True when a write failed because the reused socket was already closed by the peer.
+    private static func isConnectionResetFailure(_ error: Error) -> Bool {
+        if let failure = error as? SocketFailure {
+            switch failure {
+            case .posix(_, let code):
+                return code == EPIPE || code == ECONNRESET || code == ENOTCONN || code == ECONNABORTED
+            case .connectionClosed:
+                return true
+            default:
+                return false
+            }
+        }
+        return false
     }
 
     private func connectionCloseRequested(_ head: ParsedHTTPRequestHead) -> Bool {

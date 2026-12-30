@@ -9,6 +9,34 @@ public protocol ByteStream: AnyObject {
     func close()
 }
 
+extension ByteStream {
+    /// Checks whether a pooled (idle) connection is still usable before reusing it.
+    /// Returns false when the peer has already closed the connection or the socket is
+    /// in an error state (for example an idle keep-alive timeout hit while a request was
+    /// paused at a breakpoint). This uses a non-consuming `poll`, so any response data
+    /// already waiting is left untouched in the socket buffer.
+    func isUsableForReuse() -> Bool {
+        var descriptor = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let result = Darwin.poll(&descriptor, 1, 0)
+        if result < 0 {
+            return errno == EINTR
+        }
+        if result == 0 {
+            return true
+        }
+        let revents = descriptor.revents
+        if revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
+            return false
+        }
+        if revents & Int16(POLLIN) != 0 {
+            // The peer either sent data we did not expect (cannot safely reuse a pooled
+            // connection with unsolicited bytes) or closed the connection (EOF => POLLIN).
+            return false
+        }
+        return true
+    }
+}
+
 enum StreamReadResult {
     case data(Data)
     case wouldBlock
