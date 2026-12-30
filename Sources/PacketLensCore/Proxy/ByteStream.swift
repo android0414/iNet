@@ -35,6 +35,35 @@ extension ByteStream {
         }
         return true
     }
+
+    /// True when the peer has already closed this connection (EOF / reset / hangup).
+    /// Used to detect that a client gave up while a request was paused at a breakpoint,
+    /// so we do not try to write a response into a dead socket (Broken pipe).
+    func isPeerClosed() -> Bool {
+        var descriptor = pollfd(fd: fileDescriptor, events: Int16(POLLIN), revents: 0)
+        let result = Darwin.poll(&descriptor, 1, 0)
+        if result <= 0 {
+            return false
+        }
+        let revents = descriptor.revents
+        if revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
+            return true
+        }
+        if revents & Int16(POLLIN) != 0 {
+            // Peek without consuming: a zero-byte read means the peer closed (EOF); any
+            // readable bytes mean the connection is still alive.
+            var byte: UInt8 = 0
+            let peeked = Darwin.recv(fileDescriptor, &byte, 1, MSG_PEEK)
+            if peeked == 0 {
+                return true
+            }
+            if peeked < 0 {
+                return errno == ECONNRESET || errno == ENOTCONN
+            }
+            return false
+        }
+        return false
+    }
 }
 
 enum StreamReadResult {

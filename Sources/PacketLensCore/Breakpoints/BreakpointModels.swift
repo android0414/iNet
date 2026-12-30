@@ -150,20 +150,35 @@ public struct BreakpointResponseEdit: Equatable, Sendable {
 public struct BreakpointRequestDecision: Equatable, Sendable {
     public let action: BreakpointAction
     public let edit: BreakpointRequestEdit?
+    /// True when the pending item was withdrawn automatically because the client
+    /// disconnected while the request was paused (for example a phone request timeout).
+    public let clientDisconnected: Bool
 
-    public init(action: BreakpointAction, edit: BreakpointRequestEdit? = nil) {
+    public init(
+        action: BreakpointAction,
+        edit: BreakpointRequestEdit? = nil,
+        clientDisconnected: Bool = false
+    ) {
         self.action = action
         self.edit = edit
+        self.clientDisconnected = clientDisconnected
     }
 }
 
 public struct BreakpointResponseDecision: Equatable, Sendable {
     public let action: BreakpointAction
     public let edit: BreakpointResponseEdit?
+    /// See `BreakpointRequestDecision.clientDisconnected`.
+    public let clientDisconnected: Bool
 
-    public init(action: BreakpointAction, edit: BreakpointResponseEdit? = nil) {
+    public init(
+        action: BreakpointAction,
+        edit: BreakpointResponseEdit? = nil,
+        clientDisconnected: Bool = false
+    ) {
         self.action = action
         self.edit = edit
+        self.clientDisconnected = clientDisconnected
     }
 }
 

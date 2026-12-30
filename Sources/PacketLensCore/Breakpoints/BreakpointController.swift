@@ -8,6 +8,7 @@ public final class BreakpointController: @unchecked Sendable {
         var action: BreakpointAction = .abort
         var requestEdit: BreakpointRequestEdit?
         var responseEdit: BreakpointResponseEdit?
+        var clientDisconnected = false
 
         init(item: BreakpointPendingItem) {
             self.item = item
@@ -47,7 +48,15 @@ public final class BreakpointController: @unchecked Sendable {
     }
 
     /// Blocks the calling proxy session thread until the user continues, executes, or aborts.
-    public func pauseRequest(_ context: BreakpointRequestContext) -> BreakpointRequestDecision {
+    ///
+    /// When `isClientAlive` is supplied, the wait loop periodically checks it; as soon as the
+    /// client disconnects (for example a phone request that timed out while paused) the pending
+    /// item is withdrawn and the call returns `.abort`, so the proxy thread is released and no
+    /// stale/duplicate breakpoint rows accumulate from client retries.
+    public func pauseRequest(
+        _ context: BreakpointRequestContext,
+        isClientAlive: (@Sendable () -> Bool)? = nil
+    ) -> BreakpointRequestDecision {
         let id = UUID()
         let item = BreakpointPendingItem(
             id: id,
@@ -70,12 +79,20 @@ public final class BreakpointController: @unchecked Sendable {
             continueWillBreakResponse: context.continueWillBreakResponse
         )
         let entry = enqueue(item)
-        entry.semaphore.wait()
-        return BreakpointRequestDecision(action: entry.action, edit: entry.requestEdit)
+        waitForResolution(entry, id: entry.item.id, isClientAlive: isClientAlive)
+        return BreakpointRequestDecision(
+            action: entry.action,
+            edit: entry.requestEdit,
+            clientDisconnected: entry.clientDisconnected
+        )
     }
 
     /// Blocks the calling proxy session thread until the user continues, executes, or aborts.
-    public func pauseResponse(_ context: BreakpointResponseContext) -> BreakpointResponseDecision {
+    /// See `pauseRequest(_:isClientAlive:)` for the client-disconnect behaviour.
+    public func pauseResponse(
+        _ context: BreakpointResponseContext,
+        isClientAlive: (@Sendable () -> Bool)? = nil
+    ) -> BreakpointResponseDecision {
         let id = UUID()
         let item = BreakpointPendingItem(
             id: id,
@@ -98,8 +115,12 @@ public final class BreakpointController: @unchecked Sendable {
             continueWillBreakResponse: false
         )
         let entry = enqueue(item)
-        entry.semaphore.wait()
-        return BreakpointResponseDecision(action: entry.action, edit: entry.responseEdit)
+        waitForResolution(entry, id: entry.item.id, isClientAlive: isClientAlive)
+        return BreakpointResponseDecision(
+            action: entry.action,
+            edit: entry.responseEdit,
+            clientDisconnected: entry.clientDisconnected
+        )
     }
 
     @discardableResult
@@ -141,6 +162,39 @@ public final class BreakpointController: @unchecked Sendable {
         handler?([])
         for entry in entries {
             entry.semaphore.signal()
+        }
+    }
+
+    /// Waits until the pending entry is resolved by the user, or until the client is gone.
+    /// Polling every 200 ms keeps the proxy thread responsive to a client disconnect without
+    /// busy-waiting. A disconnected client withdraws the pending row and aborts the request.
+    private func waitForResolution(
+        _ entry: PendingEntry,
+        id: UUID,
+        isClientAlive: (@Sendable () -> Bool)?
+    ) {
+        while true {
+            if entry.semaphore.wait(timeout: .now() + 0.2) == .success {
+                return
+            }
+            guard let isClientAlive, !isClientAlive() else { continue }
+            lock.lock()
+            let wasPending = pending.removeValue(forKey: id) != nil
+            if wasPending {
+                orderedIDs.removeAll { $0 == id }
+            }
+            let handler = changeHandler
+            let items = snapshotItemsLocked()
+            lock.unlock()
+            if wasPending {
+                entry.action = .abort
+                entry.clientDisconnected = true
+                handler?(items)
+                return
+            }
+            // The user resolved it at the same moment; take the resolved result.
+            entry.semaphore.wait()
+            return
         }
     }
 

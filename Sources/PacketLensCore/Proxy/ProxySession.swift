@@ -784,7 +784,40 @@ final class ProxySession: @unchecked Sendable {
                     requestBytes: requestHeadBytes + rawRequestBody.count,
                     continueWillBreakResponse: rule.breakOnResponse
                 )
-                let decision = breakpointController.pauseRequest(context)
+                // 断点暂停期间如果客户端已经断开（例如手机请求超时），立即撤回等待项，
+                // 避免手机端重试出一条新的断点等待项、看起来像「断点被反复触发」。
+                let decision = breakpointController.pauseRequest(context) {
+                    !clientStream.isPeerClosed()
+                }
+                if decision.clientDisconnected {
+                    // 客户端在断点暂停期间已经断开（手机请求超时 / 用户取消）。
+                    // 不再向死连接写 502，也不把这条记录成网关错误；请求尚未发往上游。
+                    if let existingUpstream {
+                        discardUpstream(existingUpstream)
+                    }
+                    var flow = makeFlow(
+                        id: flowID,
+                        sequence: flowSequence,
+                        startedAt: requestStart,
+                        durationMs: Date().timeIntervalSince(requestStart) * 1000,
+                        kind: flowKind,
+                        target: effectiveTarget,
+                        method: effectiveHead.method,
+                        path: effectiveTarget.originFormPath,
+                        statusCode: nil,
+                        protocolVersion: effectiveHead.version,
+                        request: effectiveRequestSnapshot,
+                        response: nil,
+                        requestBytes: requestHeadBytes + rawRequestBody.count,
+                        responseBytes: 0,
+                        errorMessage: nil,
+                        state: .failed,
+                        remoteAddress: existingUpstream?.remoteAddress
+                    )
+                    flow.note = "断点暂停期间客户端已断开（例如手机请求超时），请求未发往上游。"
+                    emitFinal(flow)
+                    return TransactionOutcome(keepClientAlive: false, upstream: nil)
+                }
                 if decision.action == .abort {
                     let message = "请求已在断点处放弃"
                     try? clientOutput.write(
@@ -868,7 +901,8 @@ final class ProxySession: @unchecked Sendable {
                 url: ComposeRequestCodec.absoluteURL(for: effectiveTarget),
                 requestHeaders: effectiveRequestHeaders,
                 requestBody: decodedDisplayBody(effectiveRequestHeaders, raw: effectiveDisplayRequestBody),
-                requestBytes: requestHeadBytes + effectiveRawRequestBody.count
+                requestBytes: requestHeadBytes + effectiveRawRequestBody.count,
+                isClientAlive: { !clientStream.isPeerClosed() }
             )
         }()
 
@@ -1196,7 +1230,67 @@ final class ProxySession: @unchecked Sendable {
                     body: displayBody,
                     responseBytes: bufferedRawBody.count
                 )
-                let decision = breakpointController.pauseResponse(responseContext)
+                let decision = breakpointController.pauseResponse(responseContext) {
+                    !clientStream.isPeerClosed()
+                }
+
+                if decision.clientDisconnected {
+                    // 客户端在断点暂停期间已经主动断开（手机请求超时或用户取消）。
+                    // 服务器其实已经返回了响应，这里不再向死连接写 502；保留真实状态码与
+                    // 用户在断点里改过的响应内容作为记录，并把标记写进备注，避免误判为网关错误。
+                    let finalStatusCode = decision.edit?.statusCode ?? parsedResponse.statusCode
+                    let finalReason = decision.edit?.reason ?? parsedResponse.reason
+                    var finalHeaders = decision.edit?.headers ?? parsedResponse.headers
+                    let finalBody: Data
+                    if let edit = decision.edit {
+                        if edit.body.elementsEqual(displayBody) {
+                            finalBody = bufferedRawBody
+                        } else {
+                            finalBody = edit.body
+                            finalHeaders.removeAll {
+                                $0.name.caseInsensitiveCompare("Content-Encoding") == .orderedSame
+                            }
+                        }
+                    } else {
+                        finalBody = bufferedRawBody
+                    }
+                    responseStarted = true
+                    let responseBody = HTTPBody.captured(
+                        from: finalBody,
+                        byteCount: finalBody.count,
+                        limit: configuration.captureBodyLimit
+                    )
+                    let responseSnapshot = HTTPResponseSnapshot(
+                        protocolVersion: parsedResponse.version,
+                        headers: finalHeaders,
+                        body: responseBody
+                    )
+                    var flow = makeFlow(
+                        id: flowID,
+                        sequence: flowSequence,
+                        startedAt: requestStart,
+                        durationMs: Date().timeIntervalSince(requestStart) * 1000,
+                        kind: flowKind,
+                        target: effectiveTarget,
+                        method: effectiveHead.method,
+                        path: effectiveTarget.originFormPath,
+                        statusCode: finalStatusCode,
+                        protocolVersion: parsedResponse.version,
+                        request: effectiveRequestSnapshot,
+                        response: responseSnapshot,
+                        requestBytes: upstreamRequestData.count,
+                        responseBytes: finalBody.count,
+                        errorMessage: nil,
+                        state: .completed,
+                        remoteAddress: upstream.remoteAddress,
+                        mappedRuleName: mappedRuleName,
+                        mappingKind: mappingKind
+                    )
+                    flow.note = "断点暂停期间客户端已断开（例如手机请求超时），修改后的响应未送达客户端。"
+                    discardUpstream(upstream)
+                    emitFinal(flow)
+                    return TransactionOutcome(keepClientAlive: false, upstream: nil)
+                }
 
                 if decision.action == .abort {
                     let message = "响应已在断点处放弃"
@@ -1262,11 +1356,53 @@ final class ProxySession: @unchecked Sendable {
                     reason: finalReason,
                     headers: clientHeaders
                 )
-                try clientOutput.write(clientHead)
-                if !noBody, !finalBody.isEmpty {
-                    try clientOutput.write(finalBody)
-                }
+                // responseStarted is set before writing so that a failure while writing the
+                // response does not produce a second 502 response on top of a status line
+                // that may already be on the wire. A write failure here means the client
+                // disconnected while the breakpoint was paused, not an upstream failure.
                 responseStarted = true
+                do {
+                    try clientOutput.write(clientHead)
+                    if !noBody, !finalBody.isEmpty {
+                        try clientOutput.write(finalBody)
+                    }
+                } catch {
+                    let responseBody = HTTPBody.captured(
+                        from: finalBody,
+                        byteCount: finalBody.count,
+                        limit: configuration.captureBodyLimit
+                    )
+                    let responseSnapshot = HTTPResponseSnapshot(
+                        protocolVersion: parsedResponse.version,
+                        headers: finalHeaders,
+                        body: responseBody
+                    )
+                    var flow = makeFlow(
+                        id: flowID,
+                        sequence: flowSequence,
+                        startedAt: requestStart,
+                        durationMs: Date().timeIntervalSince(requestStart) * 1000,
+                        kind: flowKind,
+                        target: effectiveTarget,
+                        method: effectiveHead.method,
+                        path: effectiveTarget.originFormPath,
+                        statusCode: finalStatusCode,
+                        protocolVersion: parsedResponse.version,
+                        request: effectiveRequestSnapshot,
+                        response: responseSnapshot,
+                        requestBytes: upstreamRequestData.count,
+                        responseBytes: 0,
+                        errorMessage: nil,
+                        state: .completed,
+                        remoteAddress: upstream.remoteAddress,
+                        mappedRuleName: mappedRuleName,
+                        mappingKind: mappingKind
+                    )
+                    flow.note = "断点暂停期间客户端已断开（例如手机请求超时），修改后的响应未送达客户端。"
+                    discardUpstream(upstream)
+                    emitFinal(flow)
+                    return TransactionOutcome(keepClientAlive: false, upstream: nil)
+                }
 
                 let responseBody = HTTPBody.captured(
                     from: finalBody,
@@ -1456,6 +1592,9 @@ final class ProxySession: @unchecked Sendable {
         let requestHeaders: [HTTPHeader]
         let requestBody: Data
         let requestBytes: Int
+        /// Returns false once the client has closed its connection, so a stale paused
+        /// breakpoint can be withdrawn instead of writing into a dead socket.
+        let isClientAlive: (@Sendable () -> Bool)?
     }
 
     private struct BreakpointedResponse {
@@ -1464,6 +1603,8 @@ final class ProxySession: @unchecked Sendable {
         let reason: String
         let headers: [HTTPHeader]
         let body: Data
+        /// True when the breakpoint paused until the client disconnected.
+        let clientDisconnected: Bool
     }
 
     private func applyResponseBreakpoint(
@@ -1479,7 +1620,8 @@ final class ProxySession: @unchecked Sendable {
                 statusCode: statusCode,
                 reason: reason,
                 headers: headers,
-                body: body
+                body: body,
+                clientDisconnected: false
             )
         }
         let displayBody = decodedDisplayBody(headers, raw: body)
@@ -1498,14 +1640,15 @@ final class ProxySession: @unchecked Sendable {
             body: displayBody,
             responseBytes: body.count
         )
-        let decision = handler.controller.pauseResponse(context)
+        let decision = handler.controller.pauseResponse(context, isClientAlive: handler.isClientAlive)
         if decision.action == .abort {
             return BreakpointedResponse(
                 isAborted: true,
                 statusCode: 502,
                 reason: "Bad Gateway",
                 headers: [],
-                body: Data()
+                body: Data(),
+                clientDisconnected: decision.clientDisconnected
             )
         }
         guard let edit = decision.edit else {
@@ -1514,7 +1657,8 @@ final class ProxySession: @unchecked Sendable {
                 statusCode: statusCode,
                 reason: reason,
                 headers: headers,
-                body: body
+                body: body,
+                clientDisconnected: decision.clientDisconnected
             )
         }
         var finalHeaders = edit.headers
@@ -1530,7 +1674,8 @@ final class ProxySession: @unchecked Sendable {
             statusCode: edit.statusCode,
             reason: edit.reason,
             headers: finalHeaders,
-            body: finalBody
+            body: finalBody,
+            clientDisconnected: decision.clientDisconnected
         )
     }
 
@@ -1634,6 +1779,32 @@ final class ProxySession: @unchecked Sendable {
             body: mapped.body
         )
         if applied.isAborted {
+            if applied.clientDisconnected {
+                var flow = makeFlow(
+                    id: flowID,
+                    sequence: flowSequence,
+                    startedAt: requestStart,
+                    durationMs: Date().timeIntervalSince(requestStart) * 1000,
+                    kind: flowKind,
+                    target: target,
+                    method: requestHead.method,
+                    path: target.originFormPath,
+                    statusCode: mapped.statusCode,
+                    protocolVersion: "HTTP/1.1",
+                    request: requestSnapshot,
+                    response: nil,
+                    requestBytes: requestHeadBytes + rawRequestBody.count,
+                    responseBytes: 0,
+                    errorMessage: nil,
+                    state: .failed,
+                    remoteAddress: nil,
+                    mappedRuleName: resolution.displayName,
+                    mappingKind: .mock
+                )
+                flow.note = "断点暂停期间客户端已断开（例如手机请求超时），未送达客户端。"
+                emitFinal(flow)
+                return TransactionOutcome(keepClientAlive: false, upstream: reusableUpstream)
+            }
             let message = "响应已在断点处放弃"
             let responseData = simpleResponse(statusCode: 502, reason: "Bad Gateway", message: message)
             try? clientStream.write(responseData)
@@ -1783,6 +1954,32 @@ final class ProxySession: @unchecked Sendable {
                 body: mapped.body
             )
             if applied.isAborted {
+                if applied.clientDisconnected {
+                    var flow = makeFlow(
+                        id: flowID,
+                        sequence: flowSequence,
+                        startedAt: requestStart,
+                        durationMs: Date().timeIntervalSince(requestStart) * 1000,
+                        kind: flowKind,
+                        target: target,
+                        method: requestHead.method,
+                        path: target.originFormPath,
+                        statusCode: mapped.statusCode,
+                        protocolVersion: requestHead.version,
+                        request: requestSnapshot,
+                        response: nil,
+                        requestBytes: requestHeadBytes + rawRequestBody.count,
+                        responseBytes: 0,
+                        errorMessage: nil,
+                        state: .failed,
+                        remoteAddress: nil,
+                        mappedRuleName: rule.name,
+                        mappingKind: .mapLocal
+                    )
+                    flow.note = "断点暂停期间客户端已断开（例如手机请求超时），未送达客户端。"
+                    emitFinal(flow)
+                    return TransactionOutcome(keepClientAlive: false, upstream: reusableUpstream)
+                }
                 let message = "响应已在断点处放弃"
                 let responseData = simpleResponse(statusCode: 502, reason: "Bad Gateway", message: message)
                 try? clientStream.write(responseData)

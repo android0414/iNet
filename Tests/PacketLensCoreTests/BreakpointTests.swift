@@ -489,6 +489,127 @@ struct BreakpointTests {
         #expect(flows.last?.errorMessage == nil)
     }
 
+    @Test func clientDisconnectDuringResponseBreakpointKeepsOriginStatusInsteadOf502() async throws {
+        let origin = try startOriginServer(responseBody: "{\"message\":\"ok\"}")
+        defer { Darwin.close(origin.listenFD) }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensBreakpointClientGoneTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BreakpointRuleStore(fileURL: directory.appendingPathComponent("breakpoints.json"))
+        try store.update(
+            BreakpointConfiguration(
+                isEnabled: true,
+                rules: [
+                    BreakpointRule(
+                        name: "response-only",
+                        matchPattern: "127.0.0.1",
+                        breakOnRequest: false,
+                        breakOnResponse: true
+                    )
+                ]
+            )
+        )
+        let controller = BreakpointController(store: store)
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            breakpointController: controller,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+
+        let request = "GET http://127.0.0.1:\(origin.port)/gone HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request.utf8))
+
+        let pending = await waitForPending(controller, count: 1)
+        #expect(pending.count == 1)
+        #expect(pending.first?.phase == .response)
+
+        // Simulate the phone giving up while paused (client closes the socket).
+        Darwin.close(clientFD)
+
+        // The pending breakpoint must be withdrawn automatically once the disconnect is seen.
+        let deadline = Date().addingTimeInterval(3)
+        while !controller.pendingItems().isEmpty, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(controller.pendingItems().isEmpty)
+
+        let flow = try await firstTerminalFlow(from: flowStream)
+        #expect(flow.statusCode == 200)
+        #expect(flow.errorMessage == nil)
+        #expect(flow.note?.contains("客户端已断开") == true)
+    }
+
+    @Test func clientDisconnectDuringRequestBreakpointWithdrawsPendingItem() async throws {
+        let origin = try startOriginServer(responseBody: "{\"message\":\"ok\"}")
+        defer { Darwin.close(origin.listenFD) }
+
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PacketLensBreakpointClientGoneReqTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = BreakpointRuleStore(fileURL: directory.appendingPathComponent("breakpoints.json"))
+        try store.update(
+            BreakpointConfiguration(
+                isEnabled: true,
+                rules: [
+                    BreakpointRule(
+                        name: "request-only",
+                        matchPattern: "127.0.0.1",
+                        breakOnRequest: true,
+                        breakOnResponse: false
+                    )
+                ]
+            )
+        )
+        let controller = BreakpointController(store: store)
+
+        let (flowStream, flowContinuation) = AsyncStream<CaptureFlow>.makeStream()
+        defer { flowContinuation.finish() }
+        let engine = ProxyEngine(
+            configuration: makeBreakpointConfiguration(),
+            breakpointController: controller,
+            annotator: PluginManager()
+        ) { flow in
+            flowContinuation.yield(flow)
+        }
+        let proxyPort = try engine.start()
+        defer { engine.stop() }
+
+        let clientFD = try SocketSupport.connect(host: "127.0.0.1", port: proxyPort, timeout: 2)
+        SocketSupport.configureTimeouts(fd: clientFD, receive: 5, send: 5)
+        let request = "GET http://127.0.0.1:\(origin.port)/going HTTP/1.1\r\nHost: 127.0.0.1:\(origin.port)\r\nConnection: close\r\n\r\n"
+        try SocketSupport.sendAll(fd: clientFD, data: Data(request.utf8))
+
+        let pending = await waitForPending(controller, count: 1)
+        #expect(pending.count == 1)
+        #expect(pending.first?.phase == .request)
+
+        Darwin.close(clientFD)
+
+        let deadline = Date().addingTimeInterval(3)
+        while controller.pendingItems().count > 0, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(controller.pendingItems().isEmpty)
+
+        let flow = try await firstTerminalFlow(from: flowStream)
+        #expect(flow.statusCode == nil)
+        #expect(flow.errorMessage == nil)
+        #expect(flow.note?.contains("客户端已断开") == true)
+    }
+
     @Test func proxyResponseBreakpointAlsoAppliesToMapLocalResponses() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("PacketLensBreakpointMapLocalTests-\(UUID().uuidString)", isDirectory: true)
